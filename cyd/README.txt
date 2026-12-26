@@ -28,7 +28,7 @@ FIRST TEST (in this order)
   6. Start a passive capture, then download the file from the web page.
 
 KNOWN LIMITS
-  - Nothing has been tested on hardware.
+  - ***ALWAYS test on hardware!!!
   - No CYD USB serial console while it runs (lanes and GPS take both pin sets).
   - Do not use Marauder's "set Evil Portal HTML from serial"; that port is now lane 1.
 
