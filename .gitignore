@@ -1,0 +1,6 @@
+*.bin
+*.elf
+*.pcap
+*.log
+build/
+__pycache__/
