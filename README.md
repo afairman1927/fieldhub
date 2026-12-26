@@ -11,7 +11,6 @@ Two-board portable field assessment and comms platform.
 Wiring and first-test steps are in `cyd/README.txt`. Web app, Reticulum and build notes are in `heltec/README.txt`.
 
 ## Status
-Firmware compiles. **Not yet tested on hardware.** Reticulum messaging was tested on a computer between the
-ESP32 library and Python Reticulum 1.6.2. BLE, target filtering and event/health registries are not built.
+Firmware compiles. **ALWAYS test your hardware connections** Reticulum messaging was tested on a computer between the ESP32 library and Python Reticulum 1.6.2. BLE, target filtering and event/health registries are not built. Further exploration and development in regards to Reticulum is needed, as well as any other comparable LoRa client.
 
 Change the default Wi-Fi password in `heltec/FIELDHUB_Heltec/FIELDHUB_Heltec.ino` before real use.
