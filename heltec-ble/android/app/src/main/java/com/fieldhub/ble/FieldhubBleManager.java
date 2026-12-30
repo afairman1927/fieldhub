@@ -3,36 +3,37 @@ package com.fieldhub.ble;
 import android.annotation.SuppressLint;
 import android.bluetooth.*;
 import android.bluetooth.le.*;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
-import android.net.Uri;
 import android.os.Build;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
-import android.provider.MediaStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
-import java.io.OutputStream;
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.zip.CRC32;
 
 /**
- * Central BLE manager for FIELDHUB standalone Heltec V4.3 R2 firmware.
- * Manages a serialized GATT operation queue, 4 characteristics (CMD, CTRL, CONSOLE, DATA),
- * BT-scan auto-reconnect, live telemetry state, and CRC32-verified binary capture downloads.
+ * Central BLE + Phone-Local Logging manager for FIELDHUB standalone Heltec V4.3 R2.
+ * - Manages serialized GATT operations across CMD, CTRL, CONSOLE, and DATA characteristics.
+ * - Keeps network scans and WiGLE 1.4 wardriving logs 100% local on the phone using phone GPS
+ *   (keeping Heltec SavePCAP disabled so Heltec flash is not used for routine scans/wardrives).
+ * - For high-bandwidth packet captures (sniffraw/sniffpmkid/sniffdeauth/sniffpwn/sniffsae),
+ *   temporarily enables Heltec's RAM-buffered PCAP capture, then automatically pulls the verified
+ *   PCAP to the phone on STOP and wipes the temporary Heltec buffer file.
  */
 @SuppressLint("MissingPermission")
 public final class FieldhubBleManager {
@@ -54,6 +55,9 @@ public final class FieldhubBleManager {
         default void onFilesUpdated(List<FieldhubModels.CaptureFile> files) {}
         default void onMacrosUpdated(List<FieldhubModels.MacroSlot> macros) {}
         default void onDownloadUpdated(FieldhubModels.DownloadProgress progress) {}
+        default void onPhoneGpsUpdated(FieldhubModels.PhoneGpsState gps) {}
+        default void onLoggingUpdated(FieldhubModels.LoggingState logging) {}
+        default void onLocalFilesUpdated(List<FieldhubModels.LocalLogFile> localFiles) {}
         default void onToast(String message) {}
     }
 
@@ -74,6 +78,9 @@ public final class FieldhubBleManager {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
 
+    private final PhoneLocationManager phoneLocation;
+    private final LocalCaptureLogger localLogger;
+
     private final ArrayDeque<Runnable> gattQueue = new ArrayDeque<>();
     private boolean gattBusy = false;
     private final Runnable gattWatchdog = () -> {
@@ -92,6 +99,7 @@ public final class FieldhubBleManager {
     private long btPauseUntilMs = 0;
 
     private final StringBuilder consoleBuf = new StringBuilder();
+    private final StringBuilder consoleLineAccum = new StringBuilder();
     private final StringBuilder ctrlAccum = new StringBuilder();
 
     private FieldhubModels.DeviceStatus latestStatus = new FieldhubModels.DeviceStatus();
@@ -100,6 +108,18 @@ public final class FieldhubBleManager {
     private List<FieldhubModels.MacroSlot> latestMacros = new ArrayList<>();
     private final FieldhubModels.DownloadProgress dlProgress = new FieldhubModels.DownloadProgress();
 
+    // Phone GPS manual keep-alive flag
+    private boolean manualPhoneGps = false;
+    private long lastWardriveNotifMs = 0;
+    private long lastLogNotifyMs = 0;
+
+    // Heltec temporary packet-capture RAM/flash buffer tracking
+    private boolean activePacketCapture = false;
+    private boolean pendingAutoPullPcap = false;
+    private boolean activeDownloadShouldWipeRemote = false;
+    private final Set<String> preCaptureRemotePaths = new HashSet<>();
+    private final ArrayDeque<String> autoPullQueue = new ArrayDeque<>();
+
     // Active binary download buffers
     private ByteArrayOutputStream dlBytes;
     private CRC32 dlCrc;
@@ -107,7 +127,17 @@ public final class FieldhubBleManager {
 
     private FieldhubBleManager(Context appContext) {
         this.appContext = appContext;
+        this.phoneLocation = new PhoneLocationManager(appContext);
+        this.localLogger = new LocalCaptureLogger(appContext);
+
+        this.phoneLocation.addListener(gps -> {
+            for (Listener l : listeners) l.onPhoneGpsUpdated(gps);
+            maybeUpdateWardriveNotification(gps);
+        });
     }
+
+    public PhoneLocationManager getPhoneLocation() { return phoneLocation; }
+    public LocalCaptureLogger getLocalLogger() { return localLogger; }
 
     public void addListener(Listener l) {
         listeners.addIfAbsent(l);
@@ -118,6 +148,9 @@ public final class FieldhubBleManager {
         l.onFilesUpdated(latestFiles);
         l.onMacrosUpdated(latestMacros);
         l.onDownloadUpdated(copyDownloadProgress());
+        l.onPhoneGpsUpdated(phoneLocation.getSnapshot());
+        l.onLoggingUpdated(localLogger.getStateSnapshot());
+        l.onLocalFilesUpdated(localLogger.listLocalFiles());
     }
 
     public void removeListener(Listener l) {
@@ -136,6 +169,136 @@ public final class FieldhubBleManager {
             consoleBuf.setLength(0);
             for (Listener l : listeners) l.onConsoleUpdated("");
         });
+    }
+
+    public void refreshLocalFiles() {
+        List<FieldhubModels.LocalLogFile> snap = localLogger.listLocalFiles();
+        ui.post(() -> {
+            for (Listener l : listeners) l.onLocalFilesUpdated(snap);
+        });
+    }
+
+    public void setPhoneOnlyMode(boolean enabled) {
+        localLogger.setPhoneOnlyMode(enabled);
+        if (connState == ConnState.CONNECTED && !activePacketCapture) {
+            sendRawLine(enabled ? "settings -s SavePCAP disable" : "settings -s SavePCAP enable");
+        }
+        notifyLoggingState();
+    }
+
+    public void setAutoPullPcap(boolean enabled) {
+        localLogger.setAutoPullPcap(enabled);
+        notifyLoggingState();
+    }
+
+    public boolean setManualPhoneGps(boolean enabled) {
+        manualPhoneGps = enabled;
+        if (enabled) {
+            boolean ok = phoneLocation.start();
+            if (!ok) {
+                manualPhoneGps = false;
+                String err = phoneLocation.getSnapshot().error;
+                if (!err.isEmpty()) notifyToast(err);
+            }
+            return ok;
+        } else {
+            if (!localLogger.isWardriveActive()) {
+                phoneLocation.stop();
+            }
+            return true;
+        }
+    }
+
+    /**
+     * Start phone-GPS wardriving:
+     * - Acquires phone GNSS via PhoneLocationManager + location foreground service.
+     * - Opens a local WiGLE 1.4 CSV on the phone.
+     * - Keeps Heltec SavePCAP disabled (zero Heltec flash writes) and starts `sniffbeacon`
+     *   on Heltec so AP beacons stream live with RSSI & channel without filling Heltec RAM.
+     */
+    public boolean startPhoneWardrive() {
+        if (connState != ConnState.CONNECTED) {
+            notifyToast("Connect to FIELDHUB first");
+            return false;
+        }
+        if (!phoneLocation.hasLocationPermission()) {
+            notifyToast("Grant Location permission for Phone GPS wardriving");
+            return false;
+        }
+        if (!phoneLocation.start()) {
+            String err = phoneLocation.getSnapshot().error;
+            notifyToast(err.isEmpty() ? "Enable Phone Location / GPS" : err);
+            return false;
+        }
+
+        String csvName = localLogger.startWardriveSession();
+        if (csvName == null) {
+            notifyToast("Failed to create local wardrive CSV");
+            if (!manualPhoneGps) phoneLocation.stop();
+            return false;
+        }
+
+        WardriveForegroundService.startOrUpdate(appContext, "Phone GPS active · waiting for APs");
+
+        // Ensure Heltec stays off flash and streams every beacon live over BLE CONSOLE.
+        activePacketCapture = false;
+        if (localLogger.isPhoneOnlyMode()) {
+            sendRawLine("settings -s SavePCAP disable");
+        }
+        appendConsole("[APP] Phone-GPS Wardrive started -> " + csvName + "\n");
+        appendConsole("> sniffbeacon (Phone GPS WiGLE logging)\n");
+        sendRawLine("sniffbeacon");
+
+        notifyLoggingState();
+        refreshLocalFiles();
+        return true;
+    }
+
+    /** Stop active phone wardrive, local scan logs, and Heltec scan; auto-pull any temp PCAP. */
+    public void stopAllScans() {
+        boolean wasWardrive = localLogger.isWardriveActive();
+        String wdSummary = wasWardrive ? localLogger.stopWardriveSession() : "";
+        String scanSummary = localLogger.stopScanSession();
+
+        if (wasWardrive) {
+            WardriveForegroundService.stop(appContext);
+            if (!manualPhoneGps) phoneLocation.stop();
+            if (!wdSummary.isEmpty()) {
+                appendConsole("[APP] " + wdSummary + "\n");
+                notifyToast(wdSummary);
+            }
+        } else if (!scanSummary.isEmpty()) {
+            appendConsole("[APP] " + scanSummary + "\n");
+            notifyToast(scanSummary);
+        }
+
+        if (connState == ConnState.CONNECTED) {
+            sendControl("fh stop");
+            if (activePacketCapture) {
+                activePacketCapture = false;
+                if (localLogger.isPhoneOnlyMode()) {
+                    ui.postDelayed(() -> {
+                        if (connState == ConnState.CONNECTED) {
+                            sendRawLine("settings -s SavePCAP disable");
+                        }
+                    }, 250);
+                }
+                if (localLogger.isAutoPullPcap()) {
+                    pendingAutoPullPcap = true;
+                    appendConsole("[APP] Pulling temporary packet capture from Heltec...\n");
+                    ui.postDelayed(() -> {
+                        if (connState == ConnState.CONNECTED) {
+                            sendControl("fh files");
+                        }
+                    }, 600);
+                }
+            }
+        } else {
+            activePacketCapture = false;
+        }
+
+        notifyLoggingState();
+        refreshLocalFiles();
     }
 
     public void start() {
@@ -229,9 +392,11 @@ public final class FieldhubBleManager {
         gattQueue.clear();
         gattBusy = false;
         ctrlAccum.setLength(0);
+        consoleLineAccum.setLength(0);
         if (dlProgress.active) {
             dlProgress.active = false;
             dlProgress.message = "Download interrupted";
+            activeDownloadShouldWipeRemote = false;
             notifyDownload();
         }
         if (gatt != null) {
@@ -251,12 +416,73 @@ public final class FieldhubBleManager {
         }
     }
 
-    /** Send a Marauder CLI command (echoed to console) or an @fh control command. */
+    /** Send a Marauder CLI command (with automatic phone-local logging and temp PCAP handling). */
     public void sendCliCommand(String command, boolean echoInConsole) {
         String trimmed = command == null ? "" : command.trim();
         if (trimmed.isEmpty()) return;
+
+        String low = trimmed.toLowerCase(Locale.US);
+        String verb = low.split("\\s+")[0];
+
+        // Route plain "wardrive" to Phone-GPS wardriving (unless user explicitly passed "-b" for BT wardrive).
+        if ("wardrive".equals(verb) && !low.contains(" -b")) {
+            startPhoneWardrive();
+            return;
+        }
+
+        if ("stopscan".equals(verb)) {
+            stopAllScans();
+            return;
+        }
+
+        if (isPacketCaptureCommand(verb)) {
+            // High-bandwidth packet captures temporarily use Heltec RAM buffer -> PCAP -> auto-pull to phone.
+            snapshotRemoteFiles();
+            activePacketCapture = true;
+            if (localLogger.isPhoneOnlyMode()) {
+                sendRawLine("settings -s SavePCAP enable");
+            }
+            localLogger.startScanSession(verb);
+            notifyLoggingState();
+        } else if (isNetworkScanCommand(verb)) {
+            // Standard network scans log 100% locally on the phone (Heltec SavePCAP stays disabled).
+            if (localLogger.isPhoneOnlyMode()) {
+                sendRawLine("settings -s SavePCAP disable");
+            }
+            localLogger.startScanSession(verb);
+            notifyLoggingState();
+        }
+
         if (echoInConsole) appendConsole("> " + trimmed + "\n");
         sendRawLine(trimmed);
+    }
+
+    private static boolean isPacketCaptureCommand(String verb) {
+        return "sniffraw".equals(verb)
+                || "sniffpmkid".equals(verb)
+                || "sniffdeauth".equals(verb)
+                || "sniffpwn".equals(verb)
+                || "sniffsae".equals(verb);
+    }
+
+    private static boolean isNetworkScanCommand(String verb) {
+        return "scanall".equals(verb)
+                || "scanap".equals(verb)
+                || "scansta".equals(verb)
+                || "sniffbeacon".equals(verb)
+                || "sniffprobe".equals(verb)
+                || "remoteid".equals(verb)
+                || "packetcount".equals(verb)
+                || "recon".equals(verb)
+                || "sniffpinescan".equals(verb)
+                || "sniffmultissid".equals(verb);
+    }
+
+    private void snapshotRemoteFiles() {
+        preCaptureRemotePaths.clear();
+        for (FieldhubModels.CaptureFile cf : latestFiles) {
+            preCaptureRemotePaths.add(cf.path);
+        }
     }
 
     public void sendControl(String fhCmd) {
@@ -395,6 +621,9 @@ public final class FieldhubBleManager {
                     setConnState(ConnState.CONNECTED, "Connected");
                     appendConsole("[APP] Connected to FIELDHUB\n");
                     finishGattOp();
+                    if (localLogger.isPhoneOnlyMode() && !activePacketCapture) {
+                        sendRawLine("settings -s SavePCAP disable");
+                    }
                     sendControl("fh status");
                     sendControl("fh net");
                     sendControl("fh files");
@@ -433,12 +662,49 @@ public final class FieldhubBleManager {
         if (CONSOLE_UUID.equals(uuid)) {
             String text = new String(payload, StandardCharsets.UTF_8);
             appendConsole(text);
+            ui.post(() -> feedConsoleLinesToLogger(text));
         } else if (CTRL_UUID.equals(uuid)) {
             String chunk = new String(payload, StandardCharsets.UTF_8);
             ui.post(() -> processCtrlChunk(chunk));
         } else if (DATA_UUID.equals(uuid)) {
             ui.post(() -> processDataPacket(payload));
         }
+    }
+
+    private void feedConsoleLinesToLogger(String chunk) {
+        consoleLineAccum.append(chunk);
+        FieldhubModels.PhoneGpsState gps = phoneLocation.getSnapshot();
+        boolean changed = false;
+        int nl;
+        while ((nl = consoleLineAccum.indexOf("\n")) >= 0) {
+            String line = consoleLineAccum.substring(0, nl).replace("\r", "");
+            consoleLineAccum.delete(0, nl + 1);
+            if (localLogger.onConsoleLine(line, gps)) {
+                changed = true;
+            }
+        }
+        if (consoleLineAccum.length() > 4096) consoleLineAccum.setLength(0);
+
+        long now = System.currentTimeMillis();
+        if (changed || (localLogger.getStateSnapshot().scanLogActive && (now - lastLogNotifyMs) > 900)) {
+            lastLogNotifyMs = now;
+            notifyLoggingState();
+            maybeUpdateWardriveNotification(gps);
+        }
+    }
+
+    private void maybeUpdateWardriveNotification(FieldhubModels.PhoneGpsState gps) {
+        if (!localLogger.isWardriveActive()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastWardriveNotifMs < 2000) return;
+        lastWardriveNotifMs = now;
+        FieldhubModels.LoggingState ls = localLogger.getStateSnapshot();
+        String gpsPart = gps.hasFix
+                ? String.format(Locale.US, "GPS ±%.0fm (%d sat)", gps.accuracy, gps.satsUsed)
+                : "GPS acquiring...";
+        WardriveForegroundService.startOrUpdate(
+                appContext,
+                ls.wardriveLoggedAps + " APs logged · " + gpsPart);
     }
 
     private void processCtrlChunk(String chunk) {
@@ -473,6 +739,11 @@ public final class FieldhubBleManager {
                 }
                 latestFiles = list;
                 for (Listener l : listeners) l.onFilesUpdated(latestFiles);
+
+                if (pendingAutoPullPcap) {
+                    pendingAutoPullPcap = false;
+                    enqueueNewPcapsForAutoPull(list);
+                }
             } else if (line.startsWith("@FH:MACROS:")) {
                 JSONArray arr = new JSONArray(line.substring(11));
                 List<FieldhubModels.MacroSlot> list = new ArrayList<>();
@@ -497,21 +768,35 @@ public final class FieldhubBleManager {
                 dlProgress.total = o.optLong("size", 0);
                 dlProgress.received = 0;
                 dlProgress.savedUri = "";
-                dlProgress.message = "Downloading " + dlProgress.path + "...";
+                dlProgress.message = "Pulling " + dlProgress.path + "...";
                 notifyDownload();
             } else if (line.startsWith("@FH:DL_DONE:")) {
                 JSONObject o = new JSONObject(line.substring(12));
+                String remotePath = dlProgress.path;
                 String expectedCrc = o.optString("crc32", "").toLowerCase(Locale.US);
                 String actualCrc = dlCrc != null ? String.format(Locale.US, "%08x", dlCrc.getValue()) : "";
                 boolean crcOk = expectedCrc.isEmpty() || expectedCrc.equals(actualCrc);
                 dlProgress.active = false;
+                boolean wipeRemote = activeDownloadShouldWipeRemote;
+                activeDownloadShouldWipeRemote = false;
+
                 if (crcOk && dlBytes != null) {
-                    String saved = saveToDownloads(dlProgress.path, dlBytes.toByteArray());
-                    dlProgress.savedUri = saved != null ? saved : "";
-                    dlProgress.message = saved != null
-                            ? "Saved to Downloads/FIELDHUB (" + dlBytes.size() + " B, CRC OK)"
+                    byte[] raw = dlBytes.toByteArray();
+                    File localSaved = localLogger.savePulledCapture(remotePath, raw);
+                    String exported = localSaved != null
+                            ? localLogger.exportToDownloads(localSaved, "application/octet-stream")
+                            : null;
+                    dlProgress.savedUri = exported != null ? exported : "";
+                    dlProgress.message = localSaved != null
+                            ? "Saved locally: " + localSaved.getName() + " (" + raw.length + " B, CRC OK)"
                             : "CRC OK but failed to save file";
                     notifyToast(dlProgress.message);
+                    refreshLocalFiles();
+
+                    if (wipeRemote && localSaved != null && !remotePath.isEmpty()) {
+                        sendControl("fh rm " + remotePath);
+                        appendConsole("[APP] Pulled " + localSaved.getName() + " & cleared Heltec temp file\n");
+                    }
                 } else {
                     dlProgress.message = "CRC mismatch (" + actualCrc + " != " + expectedCrc + ")";
                     notifyToast(dlProgress.message);
@@ -519,6 +804,7 @@ public final class FieldhubBleManager {
                 dlBytes = null;
                 dlCrc = null;
                 notifyDownload();
+                pumpAutoPullQueue();
             } else if (line.startsWith("@FH:EVENT:")) {
                 JSONObject o = new JSONObject(line.substring(10));
                 if ("bt_pause".equals(o.optString("type"))) {
@@ -544,6 +830,32 @@ public final class FieldhubBleManager {
         }
     }
 
+    private void enqueueNewPcapsForAutoPull(List<FieldhubModels.CaptureFile> files) {
+        autoPullQueue.clear();
+        for (FieldhubModels.CaptureFile cf : files) {
+            String low = cf.path.toLowerCase(Locale.US);
+            if ((low.endsWith(".pcap") || low.endsWith(".log"))
+                    && !preCaptureRemotePaths.contains(cf.path)
+                    && cf.size > 0) {
+                autoPullQueue.addLast(cf.path);
+            }
+        }
+        if (autoPullQueue.isEmpty()) {
+            appendConsole("[APP] No temporary PCAP file created on Heltec.\n");
+        } else {
+            pumpAutoPullQueue();
+        }
+    }
+
+    private void pumpAutoPullQueue() {
+        if (dlProgress.active || autoPullQueue.isEmpty() || connState != ConnState.CONNECTED) return;
+        String nextPath = autoPullQueue.pollFirst();
+        if (nextPath != null) {
+            activeDownloadShouldWipeRemote = localLogger.isPhoneOnlyMode();
+            sendControl("fh dl " + nextPath);
+        }
+    }
+
     private void processDataPacket(byte[] pkt) {
         if (!dlProgress.active || dlBytes == null || dlCrc == null || pkt.length <= 4) return;
         long offset = (pkt[0] & 0xFFL)
@@ -551,41 +863,12 @@ public final class FieldhubBleManager {
                 | ((pkt[2] & 0xFFL) << 16)
                 | ((pkt[3] & 0xFFL) << 24);
         int dataLen = pkt.length - 4;
-        if (offset != dlExpectedOffset) {
-            // Skip duplicate packet if offset < expected; note gap otherwise
-            if (offset < dlExpectedOffset) return;
-        }
+        if (offset < dlExpectedOffset) return;
         dlBytes.write(pkt, 4, dataLen);
         dlCrc.update(pkt, 4, dataLen);
         dlExpectedOffset = offset + dataLen;
         dlProgress.received = dlBytes.size();
         notifyDownload();
-    }
-
-    private String saveToDownloads(String remotePath, byte[] data) {
-        try {
-            String baseName = remotePath;
-            int slash = baseName.lastIndexOf('/');
-            if (slash >= 0) baseName = baseName.substring(slash + 1);
-            if (baseName.isEmpty()) baseName = "capture.bin";
-
-            ContentValues cv = new ContentValues();
-            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, baseName);
-            cv.put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream");
-            cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FIELDHUB");
-
-            ContentResolver cr = appContext.getContentResolver();
-            Uri uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-            if (uri == null) return null;
-            try (OutputStream os = cr.openOutputStream(uri)) {
-                if (os == null) return null;
-                os.write(data);
-            }
-            return uri.toString();
-        } catch (Exception e) {
-            appendConsole("[APP] Save error: " + e.getMessage() + "\n");
-            return null;
-        }
     }
 
     private void appendConsole(String text) {
@@ -603,6 +886,13 @@ public final class FieldhubBleManager {
         this.connState = state;
         this.connDetail = detail;
         for (Listener l : listeners) l.onConnectionChanged(state, detail);
+    }
+
+    private void notifyLoggingState() {
+        FieldhubModels.LoggingState snap = localLogger.getStateSnapshot();
+        ui.post(() -> {
+            for (Listener l : listeners) l.onLoggingUpdated(snap);
+        });
     }
 
     private void notifyDownload() {

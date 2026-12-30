@@ -2,6 +2,7 @@ package com.fieldhub.ble;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -17,15 +18,20 @@ import androidx.fragment.app.Fragment;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
  * FIELDHUB companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
- * Hosts a persistent status + STOP bar and 4 tabs: Console, LoRa RNS, Captures, and System/GPS.
+ * Hosts a persistent status + STOP bar, runtime BLE/Location permission handling,
+ * and 4 tabs: Console, LoRa RNS, Captures (Phone-Local), and GPS / System.
  */
 public class MainActivity extends AppCompatActivity implements FieldhubBleManager.Listener {
 
     private static final int REQ_BLE_PERMS = 101;
+    private static final int REQ_LOC_WARDRIVE = 102;
+    private static final int REQ_LOC_GPS_ONLY = 103;
 
     private FieldhubBleManager ble;
     private TextView tvConnBadge;
@@ -38,6 +44,10 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private Fragment capturesFragment;
     private Fragment telemetryFragment;
     private Fragment activeFragment;
+
+    private FieldhubModels.DeviceStatus lastDeviceStatus = new FieldhubModels.DeviceStatus();
+    private FieldhubModels.PhoneGpsState lastPhoneGps = new FieldhubModels.PhoneGpsState();
+    private FieldhubModels.LoggingState lastLogging = new FieldhubModels.LoggingState();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -58,8 +68,8 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
 
         btnReconnect.setOnClickListener(v -> ensurePermsAndConnect(true));
         btnStopAll.setOnClickListener(v -> {
-            ble.sendControl("fh stop");
-            Toast.makeText(this, "STOP SCAN sent", Toast.LENGTH_SHORT).show();
+            ble.stopAllScans();
+            Toast.makeText(this, "Stopped scan / logging", Toast.LENGTH_SHORT).show();
         });
 
         if (savedInstanceState == null) {
@@ -104,6 +114,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
                 return true;
             } else if (id == R.id.nav_captures) {
                 switchFragment(capturesFragment);
+                ble.refreshLocalFiles();
                 if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) ble.sendControl("fh files");
                 return true;
             } else if (id == R.id.nav_telemetry) {
@@ -122,6 +133,41 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
                 .show(target)
                 .commit();
         activeFragment = target;
+    }
+
+    /** Request fine location (and optional notification perm) then launch Phone-GPS Wardriving. */
+    public void requestLocationAndStartWardrive() {
+        if (hasFineLocation()) {
+            ble.startPhoneWardrive();
+            return;
+        }
+        requestLocationPerms(REQ_LOC_WARDRIVE);
+    }
+
+    /** Request fine location permission then enable live Phone GPS tracking. */
+    public void requestLocationAndEnablePhoneGps() {
+        if (hasFineLocation()) {
+            ble.setManualPhoneGps(true);
+            return;
+        }
+        requestLocationPerms(REQ_LOC_GPS_ONLY);
+    }
+
+    private boolean hasFineLocation() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestLocationPerms(int reqCode) {
+        List<String> req = new ArrayList<>();
+        req.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        req.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            req.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        requestPermissions(req.toArray(new String[0]), reqCode);
     }
 
     @Override
@@ -154,16 +200,29 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != REQ_BLE_PERMS) return;
-        for (int r : grantResults) {
-            if (r != PackageManager.PERMISSION_GRANTED) {
-                tvConnBadge.setText("No Perm");
-                tvConnBadge.setTextColor(ContextCompat.getColor(this, R.color.fh_red));
-                tvSubStatus.setText("Grant Nearby Devices permission in Settings");
-                return;
+        if (requestCode == REQ_BLE_PERMS) {
+            for (int r : grantResults) {
+                if (r != PackageManager.PERMISSION_GRANTED) {
+                    tvConnBadge.setText("No Perm");
+                    tvConnBadge.setTextColor(ContextCompat.getColor(this, R.color.fh_red));
+                    tvSubStatus.setText("Grant Nearby Devices permission in Settings");
+                    return;
+                }
+            }
+            ble.start();
+        } else if (requestCode == REQ_LOC_WARDRIVE) {
+            if (hasFineLocation()) {
+                ble.startPhoneWardrive();
+            } else {
+                Toast.makeText(this, "Fine Location permission is required for Phone GPS wardriving", Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQ_LOC_GPS_ONLY) {
+            if (hasFineLocation()) {
+                ble.setManualPhoneGps(true);
+            } else {
+                Toast.makeText(this, "Fine Location permission denied", Toast.LENGTH_SHORT).show();
             }
         }
-        ble.start();
     }
 
     @Override
@@ -198,22 +257,54 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         tvConnBadge.setTextColor(ContextCompat.getColor(this, color));
         if (state != FieldhubBleManager.ConnState.CONNECTED) {
             tvSubStatus.setText(detail);
+        } else {
+            renderSubStatus();
         }
     }
 
     @Override
     public void onStatusUpdated(FieldhubModels.DeviceStatus s) {
+        lastDeviceStatus = s;
+        renderSubStatus();
+    }
+
+    @Override
+    public void onPhoneGpsUpdated(FieldhubModels.PhoneGpsState gps) {
+        lastPhoneGps = gps;
+        renderSubStatus();
+    }
+
+    @Override
+    public void onLoggingUpdated(FieldhubModels.LoggingState logging) {
+        lastLogging = logging;
+        renderSubStatus();
+    }
+
+    private void renderSubStatus() {
         if (ble.getConnState() != FieldhubBleManager.ConnState.CONNECTED) return;
+        FieldhubModels.DeviceStatus s = lastDeviceStatus;
         StringBuilder sb = new StringBuilder();
-        sb.append(s.scan.isEmpty() ? "Idle" : s.scan);
+        if (lastLogging.wardriveActive) {
+            sb.append("Wardrive (").append(lastLogging.wardriveLoggedAps).append(" APs)");
+        } else {
+            sb.append(s.scan.isEmpty() ? "Idle" : s.scan);
+        }
         if (s.batPct >= 0) {
             sb.append(" · ").append(s.batPct).append("%");
             if (s.batMv > 0) sb.append(String.format(Locale.US, " (%.2fV)", s.batMv / 1000.0));
         }
         sb.append(" · ");
-        if (s.gpsFix) sb.append("GPS ").append(s.gpsSats).append("sat");
-        else if (s.gpsOk) sb.append("GPS search");
-        else sb.append("GPS --");
+        if (lastPhoneGps.active) {
+            if (lastPhoneGps.hasFix) {
+                sb.append(String.format(Locale.US, "Phone GPS ±%.0fm", lastPhoneGps.accuracy));
+            } else {
+                sb.append("Phone GPS fix...");
+            }
+        } else if (s.gpsFix) {
+            sb.append("Heltec GPS ").append(s.gpsSats).append("sat");
+        } else {
+            sb.append("Phone GPS ready");
+        }
         if (!s.rns.isEmpty()) sb.append(" · ").append(s.rns);
         tvSubStatus.setText(sb.toString());
     }

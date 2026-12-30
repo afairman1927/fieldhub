@@ -182,4 +182,74 @@ public final class FieldhubModels {
         public String message = "";
         public String savedUri = "";
     }
+
+    public static final class PhoneGpsState {
+        public boolean active = false;
+        public boolean hasFix = false;
+        public double latitude = 0.0;
+        public double longitude = 0.0;
+        public double altitude = 0.0;
+        public float accuracy = 0.0f;
+        public float speedMps = 0.0f;
+        public int satsUsed = 0;
+        public int satsVisible = 0;
+        public String provider = "";
+        public long fixTimeMs = 0;
+        public String error = "";
+
+        public PhoneGpsState copy() {
+            PhoneGpsState c = new PhoneGpsState();
+            c.active = active;
+            c.hasFix = hasFix;
+            c.latitude = latitude;
+            c.longitude = longitude;
+            c.altitude = altitude;
+            c.accuracy = accuracy;
+            c.speedMps = speedMps;
+            c.satsUsed = satsUsed;
+            c.satsVisible = satsVisible;
+            c.provider = provider;
+            c.fixTimeMs = fixTimeMs;
+            c.error = error;
+            return c;
+        }
+    }
+
+    public static final class LocalLogFile {
+        public String name = "";
+        public String path = "";
+        public long size = 0;
+        public long lastModifiedMs = 0;
+        public String kind = "scan"; // "wardrive", "scan", "pcap"
+    }
+
+    public static final class LoggingState {
+        public boolean phoneOnlyMode = true;
+        public boolean autoPullPcap = true;
+        public boolean wardriveActive = false;
+        public boolean scanLogActive = false;
+        public String activeWardriveFile = "";
+        public String activeScanFile = "";
+        public int wardriveUniqueAps = 0;
+        public int wardriveLoggedAps = 0;
+        public int wardriveUnfixedAps = 0;
+        public int scanLinesLogged = 0;
+        public String statusNote = "";
+
+        public LoggingState copy() {
+            LoggingState c = new LoggingState();
+            c.phoneOnlyMode = phoneOnlyMode;
+            c.autoPullPcap = autoPullPcap;
+            c.wardriveActive = wardriveActive;
+            c.scanLogActive = scanLogActive;
+            c.activeWardriveFile = activeWardriveFile;
+            c.activeScanFile = activeScanFile;
+            c.wardriveUniqueAps = wardriveUniqueAps;
+            c.wardriveLoggedAps = wardriveLoggedAps;
+            c.wardriveUnfixedAps = wardriveUnfixedAps;
+            c.scanLinesLogged = scanLinesLogged;
+            c.statusNote = statusNote;
+            return c;
+        }
+    }
 }

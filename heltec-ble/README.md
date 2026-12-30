@@ -131,18 +131,18 @@ esptool --chip esp32s3 --baud 921600 write_flash 0x0 heltec-ble/build/FIELDHUB_H
 
 ### App Tabs
 
-1. **Console**: Live Marauder terminal, categorized Wi-Fi / BT / Info quick-scan chips, BT auto-resume timer picker, 6 editable NVS macros (tap to run, long-press to edit), and raw command input.
+1. **Console**: Phone-GPS Wardriving quick-start banner (with live logged-AP and GPS accuracy counters), live Marauder terminal, categorized Wi-Fi / BT / Info quick-scan chips, BT auto-resume timer picker, 6 editable NVS macros (tap to run, long-press to edit), and raw command input.
 2. **LoRa RNS**: Reticulum node status & copyable hash, Announce button, tap-to-select peer list, messaging with delivery receipts, and 915 MHz US band SX1262 + KCT8103L radio settings form.
-3. **Captures**: LittleFS storage meter, capture file browser, CRC32-verified BLE downloader (saves to `Downloads/FIELDHUB/`), Share intent, and Delete with confirmation.
-4. **System / GPS**: Onboard GNSS lock/sats/coords/altitude/accuracy, Copy Coords, Open in Maps, `gpsdata`/`gpstracker`/`gpspoi`/`wardrive` shortcuts, live hardware telemetry (battery %, mV, heap, PSRAM, flash, uptime), and optional Wi-Fi STA join/off for Reticulum UDP.
+3. **Captures**: **Phone-local storage primary** — lists all locally logged WiGLE 1.4 wardrive `.csv` files, timestamped network scan `.log` files, and pulled `.pcap` captures (also exported to `Downloads/FIELDHUB/`) with View, Share, and Delete. Routine scans keep Heltec `SavePCAP` disabled so Heltec flash is unused; high-bandwidth packet captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) temporarily use Heltec's RAM buffer and auto-pull + wipe on `STOP`.
+4. **System / GPS**: **Phone GPS primary** (1 Hz `LocationManager` + `GnssStatus` + location foreground service so wardriving keeps logging with the screen off — no external GPS module required on Heltec), Copy Coords, Open in Maps, Heltec hardware telemetry (battery %, mV, heap, PSRAM, uptime, optional external GNSS), and optional Wi-Fi STA join/off for Reticulum UDP.
 
 ---
 
 ## Hardware Bring-Up Checklist
 
 1. **Flash & Boot**: Flash `FIELDHUB_Heltec_merged_0x0.bin` at `0x0`. Confirm the 5-line OLED dashboard appears (`BLE: ready`, battery %, GPS status, `RNS off`) and USB-C CDC prints boot diagnostics at `115200` baud.
-2. **BLE Link**: Install and open the Android app, grant Nearby Devices permissions, and confirm `BLE OK` turns green with live status bar telemetry.
-3. **Wi-Fi Capture & Download**: Run `sniffbeacon` or `wardrive`, press `STOP`, switch to **Captures**, refresh, and download the `.pcap`/`.csv` file to verify CRC32 integrity in `Downloads/FIELDHUB/`.
-4. **BT Auto-Resume**: Tap `sniffbt -t 30` (or `sniffairtag`). Confirm the phone shows `BT Scan`, waits ~30 s while the Heltec scans, and automatically reconnects when the timer expires (or immediately when holding PRG for 5 s).
-5. **GNSS Outdoors**: Plug a 9600-baud GNSS module into the SH1.25-8P socket and test outdoors; verify fix & satellite count on both OLED and the **System / GPS** tab.
+2. **BLE Link**: Install and open the Android app, grant Nearby Devices permissions, and confirm `BLE OK` turns green with live status bar telemetry. The app automatically sets `SavePCAP disable` on Heltec so routine scans log only on the phone.
+3. **Phone-GPS Wardriving**: Tap **Start Wardrive (Phone GPS)** on the Console or System/GPS tab (grant Fine Location when prompted). Verify AP beacons stream into a local WiGLE 1.4 `.csv` with live phone GPS coordinates, press `STOP`, and confirm the deduplicated `.csv` appears in **Captures** and `Downloads/FIELDHUB/`.
+4. **Packet Capture Auto-Pull**: Run `sniffpmkid` or `sniffraw`, then press `STOP`. Confirm the app pulls the temporary `.pcap` from Heltec over BLE with CRC32 verification, saves it locally + `Downloads/FIELDHUB/`, and wipes the temp file from Heltec.
+5. **BT Auto-Resume**: Tap `sniffbt -t 30` (or `sniffairtag`). Confirm the phone shows `BT Scan`, waits ~30 s while the Heltec scans, and automatically reconnects when the timer expires (or immediately when holding PRG for 5 s).
 6. **915 MHz LoRa Reticulum**: **Attach the 915 MHz antenna first**, enable LoRa on the **LoRa RNS** tab, save & reboot, and test Announce + two-way messaging against a second node or `tools/rns_peer.py --lora`.

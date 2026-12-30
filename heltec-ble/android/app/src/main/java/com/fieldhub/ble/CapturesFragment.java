@@ -12,29 +12,38 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.fragment.app.Fragment;
 
 import com.google.android.material.button.MaterialButton;
 
+import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Internal 16 MB flash (LittleFS) capture browser & CRC32-verified BLE binary downloader.
- * Files are saved to Downloads/FIELDHUB on the Android device.
+ * Phone-local captures & wardriving file manager (primary), plus Heltec temporary RAM/flash
+ * packet-capture buffer controls (secondary).
+ * Routine scans and WiGLE wardrives are logged directly on the phone; high-bandwidth packet
+ * captures pull automatically over BLE with CRC32 verification and wipe the temp Heltec file.
  */
 public class CapturesFragment extends Fragment implements FieldhubBleManager.Listener {
 
     private FieldhubBleManager ble;
 
-    private TextView tvStorageSummary;
-    private ProgressBar pbStorage;
+    private TextView tvPhoneSummary;
+    private Switch swPhoneOnly;
+    private Switch swAutoPull;
+    private boolean updatingSwitches = false;
 
     private LinearLayout dlCard;
     private TextView tvDlTitle;
@@ -43,8 +52,14 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
     private MaterialButton btnDlCancel;
     private MaterialButton btnDlShare;
 
-    private LinearLayout filesBox;
+    private LinearLayout localFilesBox;
+
+    private TextView tvHeltecSummary;
+    private ProgressBar pbHeltecStorage;
+    private LinearLayout remoteFilesBox;
     private String lastSavedUri = "";
+
+    private final SimpleDateFormat dateFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
 
     @Nullable
     @Override
@@ -58,36 +73,48 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         root.setPadding(dp(12), dp(10), dp(12), dp(16));
         scroll.addView(root);
 
-        // Storage summary card
-        LinearLayout storageCard = card(ctx);
-        storageCard.addView(sectionTitle(ctx, "Internal Flash Storage (LittleFS)"));
-        tvStorageSummary = bodyText(ctx, "Waiting for Heltec storage metrics...");
-        storageCard.addView(tvStorageSummary);
+        // Phone-Local Storage & Logging Settings card
+        LinearLayout settingsCard = card(ctx);
+        settingsCard.addView(sectionTitle(ctx, "Phone-Local Captures & Wardrive Logs"));
+        tvPhoneSummary = bodyText(ctx, "Loading local captures...");
+        settingsCard.addView(tvPhoneSummary);
 
-        pbStorage = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
-        pbStorage.setMax(1000);
-        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(8));
-        pbLp.topMargin = dp(4);
-        pbLp.bottomMargin = dp(8);
-        pbStorage.setLayoutParams(pbLp);
-        storageCard.addView(pbStorage);
+        swPhoneOnly = new Switch(ctx);
+        swPhoneOnly.setText("Phone-only scan logging (keep Heltec SavePCAP off)");
+        swPhoneOnly.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        swPhoneOnly.setPadding(0, dp(4), 0, dp(4));
+        swPhoneOnly.setOnCheckedChangeListener((b, checked) -> {
+            if (!updatingSwitches) ble.setPhoneOnlyMode(checked);
+        });
+        settingsCard.addView(swPhoneOnly);
+
+        swAutoPull = new Switch(ctx);
+        swAutoPull.setText("Auto-pull & clear Heltec temp PCAP after packet capture");
+        swAutoPull.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        swAutoPull.setPadding(0, dp(4), 0, dp(6));
+        swAutoPull.setOnCheckedChangeListener((b, checked) -> {
+            if (!updatingSwitches) ble.setAutoPullPcap(checked);
+        });
+        settingsCard.addView(swAutoPull);
 
         LinearLayout hdrRow = new LinearLayout(ctx);
         hdrRow.setOrientation(LinearLayout.HORIZONTAL);
-        MaterialButton btnRefresh = actionBtn(ctx, "Refresh List", R.color.fh_primary);
+        MaterialButton btnRefresh = actionBtn(ctx, "Refresh All", R.color.fh_primary);
         btnRefresh.setOnClickListener(v -> {
-            ble.sendControl("fh status");
-            ble.sendControl("fh files");
+            ble.refreshLocalFiles();
+            if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                ble.sendControl("fh status");
+                ble.sendControl("fh files");
+            }
         });
         hdrRow.addView(btnRefresh);
-        storageCard.addView(hdrRow);
-        root.addView(storageCard);
+        settingsCard.addView(hdrRow);
+        root.addView(settingsCard);
 
-        // Download progress / last saved card
+        // Active BLE transfer card
         dlCard = card(ctx);
         dlCard.setVisibility(View.GONE);
-        tvDlTitle = sectionTitle(ctx, "Transfer");
+        tvDlTitle = sectionTitle(ctx, "BLE Transfer");
         dlCard.addView(tvDlTitle);
         tvDlDetail = bodyText(ctx, "");
         tvDlDetail.setTypeface(Typeface.MONOSPACE);
@@ -107,19 +134,44 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         btnDlCancel = actionBtn(ctx, "Cancel Transfer", R.color.fh_red);
         btnDlCancel.setOnClickListener(v -> ble.sendControl("fh dl_cancel"));
         btnDlShare = actionBtn(ctx, "Share Saved File", R.color.fh_green);
-        btnDlShare.setOnClickListener(v -> shareSavedFile());
+        btnDlShare.setOnClickListener(v -> shareSavedUri());
         dlBtns.addView(btnDlCancel);
         dlBtns.addView(btnDlShare);
         dlCard.addView(dlBtns);
         root.addView(dlCard);
 
-        // Capture files card
-        LinearLayout listCard = card(ctx);
-        listCard.addView(sectionTitle(ctx, "Saved Captures (.pcap, .csv, wardrive)"));
-        filesBox = new LinearLayout(ctx);
-        filesBox.setOrientation(LinearLayout.VERTICAL);
-        listCard.addView(filesBox);
-        root.addView(listCard);
+        // Primary Phone-Local Files card
+        LinearLayout localCard = card(ctx);
+        localCard.addView(sectionTitle(ctx, "Saved on Phone (also exported to Downloads/FIELDHUB)"));
+        localFilesBox = new LinearLayout(ctx);
+        localFilesBox.setOrientation(LinearLayout.VERTICAL);
+        localCard.addView(localFilesBox);
+        root.addView(localCard);
+
+        // Secondary Heltec Temporary Buffer card (for high-bandwidth PCAPs)
+        LinearLayout heltecCard = card(ctx);
+        heltecCard.addView(sectionTitle(ctx, "Heltec Temp Buffer (Packet Captures Only)"));
+        TextView hint = bodyText(ctx,
+                "Routine scans and wardrives stay on the phone. Heltec only buffers high-bandwidth packet captures (sniffraw / sniffpmkid / sniffdeauth) until pulled.");
+        hint.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        heltecCard.addView(hint);
+
+        tvHeltecSummary = bodyText(ctx, "Waiting for Heltec telemetry...");
+        heltecCard.addView(tvHeltecSummary);
+
+        pbHeltecStorage = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
+        pbHeltecStorage.setMax(1000);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        pbLp.topMargin = dp(4);
+        pbLp.bottomMargin = dp(8);
+        pbHeltecStorage.setLayoutParams(pbLp);
+        heltecCard.addView(pbHeltecStorage);
+
+        remoteFilesBox = new LinearLayout(ctx);
+        remoteFilesBox.setOrientation(LinearLayout.VERTICAL);
+        heltecCard.addView(remoteFilesBox);
+        root.addView(heltecCard);
 
         return scroll;
     }
@@ -137,32 +189,127 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
     }
 
     @Override
+    public void onLoggingUpdated(FieldhubModels.LoggingState logging) {
+        if (swPhoneOnly == null || swAutoPull == null) return;
+        updatingSwitches = true;
+        swPhoneOnly.setChecked(logging.phoneOnlyMode);
+        swAutoPull.setChecked(logging.autoPullPcap);
+        updatingSwitches = false;
+    }
+
+    @Override
+    public void onLocalFilesUpdated(List<FieldhubModels.LocalLogFile> files) {
+        if (localFilesBox == null || getContext() == null) return;
+        Context ctx = getContext();
+
+        int wdCount = 0, scanCount = 0, pcapCount = 0;
+        long totalBytes = 0;
+        for (FieldhubModels.LocalLogFile lf : files) {
+            totalBytes += lf.size;
+            if ("wardrive".equals(lf.kind)) wdCount++;
+            else if ("pcap".equals(lf.kind)) pcapCount++;
+            else scanCount++;
+        }
+        tvPhoneSummary.setText(String.format(Locale.US,
+                "%d files (%s) · %d wardrives · %d scan logs · %d PCAPs",
+                files.size(), formatBytes(totalBytes), wdCount, scanCount, pcapCount));
+
+        localFilesBox.removeAllViews();
+        if (files.isEmpty()) {
+            TextView empty = bodyText(ctx,
+                    "No local captures yet.\nStart Phone-GPS Wardrive or run any Wi-Fi scan on the Console tab.");
+            empty.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+            localFilesBox.addView(empty);
+            return;
+        }
+
+        for (FieldhubModels.LocalLogFile lf : files) {
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface_alt));
+            row.setPadding(dp(10), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = dp(8);
+            row.setLayoutParams(rlp);
+
+            String tag = "wardrive".equals(lf.kind) ? "[WARDRIVE CSV] "
+                    : "pcap".equals(lf.kind) ? "[PCAP] " : "[SCAN LOG] ";
+            int tagColor = "wardrive".equals(lf.kind) ? R.color.fh_green
+                    : "pcap".equals(lf.kind) ? R.color.fh_amber : R.color.fh_primary;
+
+            TextView tvName = new TextView(ctx);
+            tvName.setText(tag + lf.name);
+            tvName.setTextSize(13);
+            tvName.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            tvName.setTextColor(ContextCompat.getColor(ctx, tagColor));
+            row.addView(tvName);
+
+            TextView tvMeta = new TextView(ctx);
+            tvMeta.setText(formatBytes(lf.size) + "  ·  " + dateFmt.format(new Date(lf.lastModifiedMs)));
+            tvMeta.setTextSize(12);
+            tvMeta.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+            tvMeta.setPadding(0, dp(2), 0, dp(6));
+            row.addView(tvMeta);
+
+            LinearLayout btns = new LinearLayout(ctx);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
+
+            if (!"pcap".equals(lf.kind)) {
+                MaterialButton btnView = smallActionBtn(ctx, "View", R.color.fh_surface);
+                btnView.setOnClickListener(v -> showPreviewDialog(lf));
+                btns.addView(btnView);
+            }
+
+            MaterialButton btnShare = smallActionBtn(ctx, "Share", R.color.fh_primary);
+            btnShare.setOnClickListener(v -> shareLocalFile(lf));
+            btns.addView(btnShare);
+
+            MaterialButton btnDl = smallActionBtn(ctx, "Downloads", R.color.fh_green);
+            btnDl.setOnClickListener(v -> {
+                String mime = "wardrive".equals(lf.kind) ? "text/csv"
+                        : "pcap".equals(lf.kind) ? "application/octet-stream" : "text/plain";
+                String uri = ble.getLocalLogger().exportToDownloads(new File(lf.path), mime);
+                Toast.makeText(ctx, uri != null
+                        ? "Copied to Downloads/FIELDHUB/" + lf.name
+                        : "Export failed", Toast.LENGTH_SHORT).show();
+            });
+            btns.addView(btnDl);
+
+            MaterialButton btnDel = smallActionBtn(ctx, "Delete", R.color.fh_red);
+            btnDel.setOnClickListener(v -> confirmDeleteLocal(lf));
+            btns.addView(btnDel);
+
+            row.addView(btns);
+            localFilesBox.addView(row);
+        }
+    }
+
+    @Override
     public void onStatusUpdated(FieldhubModels.DeviceStatus s) {
-        if (tvStorageSummary == null || getContext() == null) return;
+        if (tvHeltecSummary == null || getContext() == null) return;
         if (s.fsTotal > 0) {
             double pct = (100.0 * s.fsUsed) / s.fsTotal;
-            tvStorageSummary.setText(String.format(Locale.US,
-                    "Used: %s / %s (%.1f%%) · Free: %s",
-                    formatBytes(s.fsUsed), formatBytes(s.fsTotal), pct,
-                    formatBytes(Math.max(0, s.fsTotal - s.fsUsed))));
-            pbStorage.setProgress((int) Math.round(pct * 10.0));
+            tvHeltecSummary.setText(String.format(Locale.US,
+                    "Heltec LittleFS: %s / %s (%.1f%%)",
+                    formatBytes(s.fsUsed), formatBytes(s.fsTotal), pct));
+            pbHeltecStorage.setProgress((int) Math.round(pct * 10.0));
         } else {
-            tvStorageSummary.setText("LittleFS partition size unavailable");
-            pbStorage.setProgress(0);
+            tvHeltecSummary.setText("Heltec storage: connect over BLE to check");
+            pbHeltecStorage.setProgress(0);
         }
     }
 
     @Override
     public void onFilesUpdated(List<FieldhubModels.CaptureFile> files) {
-        if (filesBox == null || getContext() == null) return;
+        if (remoteFilesBox == null || getContext() == null) return;
         Context ctx = getContext();
-        filesBox.removeAllViews();
+        remoteFilesBox.removeAllViews();
 
         if (files == null || files.isEmpty()) {
-            TextView empty = bodyText(ctx,
-                    "No capture files on LittleFS yet.\nRun pcap/wardrive scans (e.g. sniffpmkid, sniffraw, wardrive) and press Refresh List.");
-            empty.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
-            filesBox.addView(empty);
+            TextView empty = bodyText(ctx, "Heltec temp storage is clean (0 files).");
+            empty.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
+            remoteFilesBox.addView(empty);
             return;
         }
 
@@ -177,32 +324,22 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
             row.setLayoutParams(rlp);
 
             TextView tvName = new TextView(ctx);
-            tvName.setText(cf.baseName());
-            tvName.setTextSize(14);
+            tvName.setText(cf.baseName() + " (" + formatBytes(cf.size) + ")");
+            tvName.setTextSize(13);
             tvName.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
             tvName.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
             row.addView(tvName);
 
-            TextView tvMeta = new TextView(ctx);
-            tvMeta.setText(cf.path + "  ·  " + formatBytes(cf.size));
-            tvMeta.setTextSize(12);
-            tvMeta.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
-            tvMeta.setPadding(0, dp(2), 0, dp(6));
-            row.addView(tvMeta);
-
             LinearLayout btns = new LinearLayout(ctx);
             btns.setOrientation(LinearLayout.HORIZONTAL);
-
-            MaterialButton btnDl = actionBtn(ctx, "Download to Phone", R.color.fh_primary);
-            btnDl.setOnClickListener(v -> ble.sendControl("fh dl " + cf.path));
-
-            MaterialButton btnRm = actionBtn(ctx, "Delete", R.color.fh_red);
-            btnRm.setOnClickListener(v -> confirmDelete(cf));
-
-            btns.addView(btnDl);
-            btns.addView(btnRm);
+            MaterialButton btnPull = smallActionBtn(ctx, "Pull to Phone", R.color.fh_primary);
+            btnPull.setOnClickListener(v -> ble.sendControl("fh dl " + cf.path));
+            MaterialButton btnWipe = smallActionBtn(ctx, "Wipe", R.color.fh_red);
+            btnWipe.setOnClickListener(v -> confirmDeleteRemote(cf));
+            btns.addView(btnPull);
+            btns.addView(btnWipe);
             row.addView(btns);
-            filesBox.addView(row);
+            remoteFilesBox.addView(row);
         }
     }
 
@@ -214,7 +351,7 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         if (!show) return;
 
         lastSavedUri = p.savedUri != null ? p.savedUri : "";
-        tvDlTitle.setText(p.active ? "BLE Transfer In Progress" : "Last Transfer");
+        tvDlTitle.setText(p.active ? "Pulling Temp PCAP from Heltec" : "Last Transfer");
 
         if (p.active) {
             int permille = p.total > 0 ? (int) Math.min(1000, (p.received * 1000L) / p.total) : 0;
@@ -232,17 +369,67 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         }
     }
 
-    private void confirmDelete(FieldhubModels.CaptureFile cf) {
+    private void showPreviewDialog(FieldhubModels.LocalLogFile lf) {
+        if (getContext() == null) return;
+        String text = ble.getLocalLogger().readPreview(lf.path, 16384);
+        if (text.isEmpty()) text = "(empty file)";
+        ScrollView sv = new ScrollView(getContext());
+        TextView tv = new TextView(getContext());
+        tv.setText(text);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(11);
+        tv.setPadding(dp(14), dp(10), dp(14), dp(10));
+        tv.setTextIsSelectable(true);
+        sv.addView(tv);
+        new AlertDialog.Builder(getContext())
+                .setTitle(lf.name)
+                .setView(sv)
+                .setPositiveButton("Share", (d, w) -> shareLocalFile(lf))
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void shareLocalFile(FieldhubModels.LocalLogFile lf) {
+        if (getContext() == null) return;
+        try {
+            File f = new File(lf.path);
+            Uri uri = FileProvider.getUriForFile(
+                    getContext(), getContext().getPackageName() + ".fileprovider", f);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("wardrive".equals(lf.kind) ? "text/csv" : "*/*");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, "Share " + lf.name));
+        } catch (Exception e) {
+            Toast.makeText(getContext(), "Unable to share: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmDeleteLocal(FieldhubModels.LocalLogFile lf) {
         if (getContext() == null) return;
         new AlertDialog.Builder(getContext())
-                .setTitle("Delete capture?")
-                .setMessage("Remove " + cf.path + " (" + formatBytes(cf.size) + ") from Heltec LittleFS?")
-                .setPositiveButton("Delete", (d, w) -> ble.sendControl("fh rm " + cf.path))
+                .setTitle("Delete local file?")
+                .setMessage("Remove " + lf.name + " (" + formatBytes(lf.size) + ") from phone app storage?")
+                .setPositiveButton("Delete", (d, w) -> {
+                    boolean ok = ble.getLocalLogger().deleteLocalFile(lf.path);
+                    Toast.makeText(getContext(), ok ? "Deleted " + lf.name : "File is currently open", Toast.LENGTH_SHORT).show();
+                    ble.refreshLocalFiles();
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
 
-    private void shareSavedFile() {
+    private void confirmDeleteRemote(FieldhubModels.CaptureFile cf) {
+        if (getContext() == null) return;
+        new AlertDialog.Builder(getContext())
+                .setTitle("Wipe Heltec temp file?")
+                .setMessage("Delete " + cf.path + " (" + formatBytes(cf.size) + ") from Heltec flash?")
+                .setPositiveButton("Wipe", (d, w) -> ble.sendControl("fh rm " + cf.path))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void shareSavedUri() {
         if (lastSavedUri.isEmpty() || getContext() == null) return;
         try {
             Uri uri = Uri.parse(lastSavedUri);
@@ -304,6 +491,19 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         lp.rightMargin = dp(6);
         lp.topMargin = dp(2);
         b.setLayoutParams(lp);
+        return b;
+    }
+
+    private MaterialButton smallActionBtn(Context ctx, String text, int bgColorRes) {
+        MaterialButton b = actionBtn(ctx, text, bgColorRes);
+        b.setTextSize(11);
+        b.setMinHeight(0);
+        b.setMinWidth(0);
+        b.setMinimumHeight(dp(30));
+        b.setMinimumWidth(0);
+        b.setInsetTop(0);
+        b.setInsetBottom(0);
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
         return b;
     }
 

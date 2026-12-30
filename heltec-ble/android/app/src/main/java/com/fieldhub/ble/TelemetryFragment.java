@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -27,21 +28,30 @@ import com.google.android.material.button.MaterialButton;
 import java.util.Locale;
 
 /**
- * GPS & Hardware Telemetry tab:
- * - Onboard Heltec V4.3 R2 SH1.25-8P GNSS status, coordinates, Maps launch, and wardrive shortcuts
- * - Battery (V & %), Heap, PSRAM, LittleFS, active scan, BT timer, uptime
+ * Phone GPS & Heltec Hardware Telemetry tab:
+ * - Primary Phone GNSS status, coordinates, Maps launch, and Phone-GPS Wardriving controls
+ *   (no external GPS module needed on the Heltec board)
+ * - Heltec V4.3 R2 hardware telemetry (battery, heap, PSRAM, active scan, BT timer, uptime, optional onboard GNSS)
  * - Optional Wi-Fi STA join/off for Reticulum UDP bridging when Wi-Fi scanning is idle
  */
 public class TelemetryFragment extends Fragment implements FieldhubBleManager.Listener {
 
     private FieldhubBleManager ble;
 
-    private TextView tvGpsStatus;
-    private TextView tvGpsCoords;
+    private Switch swPhoneGps;
+    private boolean updatingGpsSwitch = false;
+    private TextView tvPhoneGpsStatus;
+    private TextView tvPhoneGpsCoords;
+    private TextView tvWardriveStats;
+    private MaterialButton btnWardrive;
+
     private TextView tvHwStats;
     private EditText etWifiSsid;
     private EditText etWifiPass;
+
     private FieldhubModels.DeviceStatus currentStatus = new FieldhubModels.DeviceStatus();
+    private FieldhubModels.PhoneGpsState currentPhoneGps = new FieldhubModels.PhoneGpsState();
+    private FieldhubModels.LoggingState currentLogging = new FieldhubModels.LoggingState();
 
     @Nullable
     @Override
@@ -55,45 +65,71 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         root.setPadding(dp(12), dp(10), dp(12), dp(16));
         scroll.addView(root);
 
-        // GPS card
+        // Phone GPS & Wardrive card (primary)
         LinearLayout gpsCard = card(ctx);
-        gpsCard.addView(sectionTitle(ctx, "GNSS / GPS (Heltec V4.3 SH1.25-8P)"));
-        tvGpsStatus = bodyText(ctx, "Waiting for GPS telemetry...");
-        gpsCard.addView(tvGpsStatus);
+        gpsCard.addView(sectionTitle(ctx, "Phone GPS & Wardriving (Local WiGLE CSV)"));
 
-        tvGpsCoords = bodyText(ctx, "Lat / Lon: --");
-        tvGpsCoords.setTypeface(Typeface.MONOSPACE);
-        gpsCard.addView(tvGpsCoords);
+        swPhoneGps = new Switch(ctx);
+        swPhoneGps.setText("Keep Phone GPS Active");
+        swPhoneGps.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        swPhoneGps.setPadding(0, dp(2), 0, dp(4));
+        swPhoneGps.setOnCheckedChangeListener((b, checked) -> {
+            if (updatingGpsSwitch) return;
+            if (checked) {
+                if (getActivity() instanceof MainActivity) {
+                    ((MainActivity) getActivity()).requestLocationAndEnablePhoneGps();
+                } else {
+                    ble.setManualPhoneGps(true);
+                }
+            } else {
+                ble.setManualPhoneGps(false);
+            }
+        });
+        gpsCard.addView(swPhoneGps);
+
+        tvPhoneGpsStatus = bodyText(ctx, "Phone GPS standby (auto-starts during Wardrive)");
+        gpsCard.addView(tvPhoneGpsStatus);
+
+        tvPhoneGpsCoords = bodyText(ctx, "Lat / Lon: --");
+        tvPhoneGpsCoords.setTypeface(Typeface.MONOSPACE);
+        gpsCard.addView(tvPhoneGpsCoords);
+
+        tvWardriveStats = bodyText(ctx, "Wardrive idle");
+        tvWardriveStats.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        gpsCard.addView(tvWardriveStats);
 
         LinearLayout gpsBtns1 = new LinearLayout(ctx);
         gpsBtns1.setOrientation(LinearLayout.HORIZONTAL);
+        btnWardrive = actionBtn(ctx, "Start Wardrive", R.color.fh_green);
+        btnWardrive.setOnClickListener(v -> {
+            if (currentLogging.wardriveActive) {
+                ble.stopAllScans();
+            } else if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).requestLocationAndStartWardrive();
+            } else {
+                ble.startPhoneWardrive();
+            }
+        });
         MaterialButton btnCopy = actionBtn(ctx, "Copy Coords", R.color.fh_surface_alt);
         btnCopy.setOnClickListener(v -> copyCoords());
-        MaterialButton btnMaps = actionBtn(ctx, "Open Maps", R.color.fh_primary);
+        MaterialButton btnMaps = actionBtn(ctx, "Maps", R.color.fh_primary);
         btnMaps.setOnClickListener(v -> openInMaps());
-        MaterialButton btnRefresh = actionBtn(ctx, "Refresh", R.color.fh_surface_alt);
-        btnRefresh.setOnClickListener(v -> ble.sendControl("fh status"));
+        gpsBtns1.addView(btnWardrive);
         gpsBtns1.addView(btnCopy);
         gpsBtns1.addView(btnMaps);
-        gpsBtns1.addView(btnRefresh);
         gpsCard.addView(gpsBtns1);
-
-        gpsCard.addView(fieldLabel(ctx, "Quick Marauder GPS / Wardrive Commands"));
-        LinearLayout gpsBtns2 = new LinearLayout(ctx);
-        gpsBtns2.setOrientation(LinearLayout.HORIZONTAL);
-        addQuickCli(ctx, gpsBtns2, "gpsdata", "gpsdata", R.color.fh_surface_alt);
-        addQuickCli(ctx, gpsBtns2, "gpstracker", "gpstracker", R.color.fh_surface_alt);
-        addQuickCli(ctx, gpsBtns2, "gpspoi", "gpspoi", R.color.fh_surface_alt);
-        addQuickCli(ctx, gpsBtns2, "wardrive", "wardrive", R.color.fh_green);
-        gpsCard.addView(gpsBtns2);
         root.addView(gpsCard);
 
-        // Hardware telemetry card
+        // Heltec Hardware telemetry card
         LinearLayout hwCard = card(ctx);
         hwCard.addView(sectionTitle(ctx, "Heltec V4.3 R2 System Telemetry"));
         tvHwStats = bodyText(ctx, "Waiting for device status...");
         tvHwStats.setTypeface(Typeface.MONOSPACE);
         hwCard.addView(tvHwStats);
+
+        MaterialButton btnRefresh = actionBtn(ctx, "Refresh Status", R.color.fh_surface_alt);
+        btnRefresh.setOnClickListener(v -> ble.sendControl("fh status"));
+        hwCard.addView(btnRefresh);
         root.addView(hwCard);
 
         // Optional Wi-Fi STA card for Reticulum UDP
@@ -131,17 +167,6 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         return scroll;
     }
 
-    private void addQuickCli(Context ctx, LinearLayout row, String label, String cmd, int bgRes) {
-        MaterialButton b = actionBtn(ctx, label, bgRes);
-        b.setTextSize(12);
-        b.setPadding(dp(8), dp(4), dp(8), dp(4));
-        b.setOnClickListener(v -> {
-            ble.sendCliCommand(cmd, true);
-            Toast.makeText(ctx, "Sent: " + cmd, Toast.LENGTH_SHORT).show();
-        });
-        row.addView(b);
-    }
-
     @Override
     public void onStart() {
         super.onStart();
@@ -155,27 +180,75 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
     }
 
     @Override
-    public void onStatusUpdated(FieldhubModels.DeviceStatus s) {
-        currentStatus = s;
-        if (tvGpsStatus == null || getContext() == null) return;
+    public void onPhoneGpsUpdated(FieldhubModels.PhoneGpsState gps) {
+        currentPhoneGps = gps;
+        renderPhoneGpsCard();
+    }
+
+    @Override
+    public void onLoggingUpdated(FieldhubModels.LoggingState logging) {
+        currentLogging = logging;
+        renderPhoneGpsCard();
+    }
+
+    private void renderPhoneGpsCard() {
+        if (tvPhoneGpsStatus == null || getContext() == null) return;
         Context ctx = getContext();
 
-        if (s.gpsFix) {
-            tvGpsStatus.setText("LOCKED · " + s.gpsSats + " satellites" +
-                    (s.gpsDt.isEmpty() ? "" : (" · " + s.gpsDt)));
-            tvGpsStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
-            tvGpsCoords.setText(String.format(Locale.US,
-                    "Lat: %s\nLon: %s\nAlt: %.1f m · Acc: %.1f m",
-                    s.lat, s.lon, s.alt, s.acc));
-        } else if (s.gpsOk) {
-            tvGpsStatus.setText("GNSS detected · Searching for fix (" + s.gpsSats + " sats)");
-            tvGpsStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_amber));
-            tvGpsCoords.setText("Lat / Lon: waiting for sky lock...");
+        updatingGpsSwitch = true;
+        swPhoneGps.setChecked(currentPhoneGps.active);
+        updatingGpsSwitch = false;
+
+        if (currentPhoneGps.active && currentPhoneGps.hasFix) {
+            tvPhoneGpsStatus.setText(String.format(Locale.US,
+                    "LOCKED (%s) · %d/%d sats · ±%.1f m",
+                    currentPhoneGps.provider, currentPhoneGps.satsUsed, currentPhoneGps.satsVisible,
+                    currentPhoneGps.accuracy));
+            tvPhoneGpsStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
+            double kmh = currentPhoneGps.speedMps * 3.6;
+            tvPhoneGpsCoords.setText(String.format(Locale.US,
+                    "Lat: %.7f\nLon: %.7f\nAlt: %.1f m · Speed: %.1f km/h",
+                    currentPhoneGps.latitude, currentPhoneGps.longitude, currentPhoneGps.altitude, kmh));
+        } else if (currentPhoneGps.active) {
+            tvPhoneGpsStatus.setText(String.format(Locale.US,
+                    "Acquiring phone GPS fix... (%d/%d sats)",
+                    currentPhoneGps.satsUsed, currentPhoneGps.satsVisible));
+            tvPhoneGpsStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_amber));
+            tvPhoneGpsCoords.setText("Lat / Lon: waiting for lock...");
+        } else if (!currentPhoneGps.error.isEmpty()) {
+            tvPhoneGpsStatus.setText(currentPhoneGps.error);
+            tvPhoneGpsStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_red));
+            tvPhoneGpsCoords.setText("Lat / Lon: --");
         } else {
-            tvGpsStatus.setText("No GNSS module detected on SH1.25-8P (GPIO 39/38)");
-            tvGpsStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
-            tvGpsCoords.setText("Lat / Lon: --");
+            tvPhoneGpsStatus.setText("Phone GPS standby (auto-starts during Wardrive)");
+            tvPhoneGpsStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+            tvPhoneGpsCoords.setText("Lat / Lon: --");
         }
+
+        if (currentLogging.wardriveActive) {
+            btnWardrive.setText("Stop Wardrive");
+            btnWardrive.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_red));
+            tvWardriveStats.setText(String.format(Locale.US,
+                    "Recording: %s\nUnique APs heard: %d · GPS-logged: %d · Waiting for fix: %d",
+                    currentLogging.activeWardriveFile,
+                    currentLogging.wardriveUniqueAps,
+                    currentLogging.wardriveLoggedAps,
+                    currentLogging.wardriveUnfixedAps));
+            tvWardriveStats.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
+        } else {
+            btnWardrive.setText("Start Wardrive");
+            btnWardrive.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_green));
+            tvWardriveStats.setText(currentLogging.statusNote.isEmpty()
+                    ? "Wardrive idle · uses Phone GPS + Heltec sniffbeacon -> WiGLE 1.4 CSV"
+                    : currentLogging.statusNote);
+            tvWardriveStats.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        }
+    }
+
+    @Override
+    public void onStatusUpdated(FieldhubModels.DeviceStatus s) {
+        currentStatus = s;
+        if (tvHwStats == null || getContext() == null) return;
 
         StringBuilder hw = new StringBuilder();
         hw.append("Board:   ").append(s.hw).append('\n');
@@ -196,23 +269,30 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         hw.append(String.format(Locale.US, "Heap:    %.1f KB free\n", s.heap / 1024.0));
         hw.append(String.format(Locale.US, "PSRAM:   %.1f KB free\n", s.psram / 1024.0));
         if (s.fsTotal > 0) {
-            hw.append(String.format(Locale.US, "Flash:   %.1f KB / %.2f MB\n",
+            hw.append(String.format(Locale.US, "TempFS:  %.1f KB / %.2f MB\n",
                     s.fsUsed / 1024.0, s.fsTotal / (1024.0 * 1024.0)));
         }
         hw.append("Uptime:  ").append(formatUptime(s.uptime)).append('\n');
         hw.append("RNS:     ").append(s.rns.isEmpty() ? "--" : s.rns).append('\n');
         hw.append("Wi-Fi:   ").append(s.wifiIp.isEmpty() ? "Disconnected" : s.wifiIp).append('\n');
+        hw.append("ExtGPS:  ").append(s.gpsFix
+                ? ("Fix (" + s.gpsSats + " sat) " + s.lat + ", " + s.lon)
+                : (s.gpsOk ? "Module detected (searching)" : "Not attached (using Phone GPS)")).append('\n');
         hw.append("Note:    ").append(s.note.isEmpty() ? "--" : s.note);
         tvHwStats.setText(hw.toString());
     }
 
     private void copyCoords() {
         if (getContext() == null) return;
-        if (!currentStatus.gpsFix) {
+        String coords;
+        if (currentPhoneGps.hasFix) {
+            coords = String.format(Locale.US, "%.7f, %.7f", currentPhoneGps.latitude, currentPhoneGps.longitude);
+        } else if (currentStatus.gpsFix) {
+            coords = currentStatus.lat + ", " + currentStatus.lon;
+        } else {
             Toast.makeText(getContext(), "No GPS fix yet", Toast.LENGTH_SHORT).show();
             return;
         }
-        String coords = currentStatus.lat + ", " + currentStatus.lon;
         ClipboardManager cm = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) {
             cm.setPrimaryClip(ClipData.newPlainText("FIELDHUB GPS", coords));
@@ -222,12 +302,19 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
 
     private void openInMaps() {
         if (getContext() == null) return;
-        if (!currentStatus.gpsFix) {
+        String lat;
+        String lon;
+        if (currentPhoneGps.hasFix) {
+            lat = String.format(Locale.US, "%.7f", currentPhoneGps.latitude);
+            lon = String.format(Locale.US, "%.7f", currentPhoneGps.longitude);
+        } else if (currentStatus.gpsFix) {
+            lat = currentStatus.lat;
+            lon = currentStatus.lon;
+        } else {
             Toast.makeText(getContext(), "No GPS fix yet", Toast.LENGTH_SHORT).show();
             return;
         }
-        String uriStr = String.format(Locale.US, "geo:%s,%s?q=%s,%s(FIELDHUB)",
-                currentStatus.lat, currentStatus.lon, currentStatus.lat, currentStatus.lon);
+        String uriStr = String.format(Locale.US, "geo:%s,%s?q=%s,%s(FIELDHUB)", lat, lon, lat, lon);
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)));
         } catch (Exception e) {
@@ -263,15 +350,6 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         tv.setTypeface(null, Typeface.BOLD);
         tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         tv.setPadding(0, dp(2), 0, dp(6));
-        return tv;
-    }
-
-    private TextView fieldLabel(Context ctx, String text) {
-        TextView tv = new TextView(ctx);
-        tv.setText(text);
-        tv.setTextSize(12);
-        tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
-        tv.setPadding(0, dp(8), 0, dp(4));
         return tv;
     }
 

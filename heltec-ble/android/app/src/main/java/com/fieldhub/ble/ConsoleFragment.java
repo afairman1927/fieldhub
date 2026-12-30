@@ -22,10 +22,12 @@ import androidx.fragment.app.Fragment;
 import com.google.android.material.button.MaterialButton;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Live Marauder CLI console, categorized Wi-Fi & BT quick-scan controls,
+ * Live Marauder CLI console, Phone-GPS Wardriving banner, categorized Wi-Fi & BT quick-scan controls,
  * BT auto-stop timer selector, and 6 editable NVS macros.
+ * All routine network scans and wardriving sessions log locally on the phone (zero Heltec flash writes).
  */
 public class ConsoleFragment extends Fragment implements FieldhubBleManager.Listener {
 
@@ -35,18 +37,23 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private EditText etCmd;
     private LinearLayout macrosRow;
     private TextView tvBtTimer;
+    private TextView tvWardriveBanner;
+    private MaterialButton btnWardriveToggle;
     private boolean autoScroll = true;
+
+    private FieldhubModels.LoggingState latestLogging = new FieldhubModels.LoggingState();
+    private FieldhubModels.PhoneGpsState latestPhoneGps = new FieldhubModels.PhoneGpsState();
 
     private static final String[] WIFI_CMDS = {
             "scanall", "scanap", "scansta", "sniffbeacon", "sniffprobe",
-            "sniffraw", "sniffdeauth", "sniffpmkid", "sniffpwn", "wardrive",
+            "sniffraw", "sniffdeauth", "sniffpmkid", "sniffpwn",
             "remoteid", "packetcount", "recon"
     };
     private static final String[] BT_CMDS = {
             "sniffbt", "sniffairtag", "sniffskim", "wardrive -b", "sniffbt -t 30"
     };
     private static final String[] INFO_CMDS = {
-            "list -a", "list -s", "list -c", "info", "gpsdata", "ls /", "settings", "help"
+            "list -a", "list -s", "list -c", "info", "settings", "help"
     };
 
     @Nullable
@@ -58,6 +65,36 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(10), dp(8), dp(10), dp(8));
+
+        // Phone-GPS Wardrive + Local Logging action strip
+        LinearLayout wdBar = new LinearLayout(ctx);
+        wdBar.setOrientation(LinearLayout.HORIZONTAL);
+        wdBar.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface));
+        wdBar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        LinearLayout.LayoutParams wdBarLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wdBarLp.bottomMargin = dp(4);
+        wdBar.setLayoutParams(wdBarLp);
+
+        btnWardriveToggle = smallBtn(ctx, "Start Wardrive (Phone GPS)", R.color.fh_green);
+        btnWardriveToggle.setOnClickListener(v -> {
+            if (latestLogging.wardriveActive) {
+                ble.stopAllScans();
+            } else if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).requestLocationAndStartWardrive();
+            } else {
+                ble.startPhoneWardrive();
+            }
+        });
+        wdBar.addView(btnWardriveToggle);
+
+        tvWardriveBanner = new TextView(ctx);
+        tvWardriveBanner.setText("Local logging ON (phone storage)");
+        tvWardriveBanner.setTextSize(11);
+        tvWardriveBanner.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        tvWardriveBanner.setPadding(dp(6), dp(4), 0, dp(4));
+        wdBar.addView(tvWardriveBanner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(wdBar);
 
         // Quick-scan chips rows
         root.addView(makeChipRow(ctx, "Wi-Fi", WIFI_CMDS, R.color.fh_primary));
@@ -131,7 +168,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
 
         etCmd = new EditText(ctx);
-        etCmd.setHint("Marauder or fh command (e.g. scanall, list -a)");
+        etCmd.setHint("Marauder or fh command (e.g. scanall, wardrive)");
         etCmd.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         etCmd.setHintTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
         etCmd.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface));
@@ -207,6 +244,12 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private void sendInput() {
         String text = etCmd.getText().toString().trim();
         if (text.isEmpty()) return;
+        String low = text.toLowerCase(Locale.US);
+        if ("wardrive".equals(low) && getActivity() instanceof MainActivity) {
+            etCmd.setText("");
+            ((MainActivity) getActivity()).requestLocationAndStartWardrive();
+            return;
+        }
         ble.sendCliCommand(text, true);
         etCmd.setText("");
     }
@@ -259,6 +302,37 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
                 .show();
     }
 
+    private void updateWardriveBanner() {
+        if (tvWardriveBanner == null || btnWardriveToggle == null || getContext() == null) return;
+        Context ctx = getContext();
+        if (latestLogging.wardriveActive) {
+            btnWardriveToggle.setText("Stop Wardrive");
+            btnWardriveToggle.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_red));
+            String gpsStr = latestPhoneGps.hasFix
+                    ? String.format(Locale.US, "GPS ±%.0fm (%d sat)", latestPhoneGps.accuracy, latestPhoneGps.satsUsed)
+                    : "Acquiring GPS fix...";
+            String extra = latestLogging.wardriveUnfixedAps > 0
+                    ? (" · " + latestLogging.wardriveUnfixedAps + " awaiting fix")
+                    : "";
+            tvWardriveBanner.setText(latestLogging.wardriveLoggedAps + " APs logged" + extra + " · " + gpsStr);
+            tvWardriveBanner.setTextColor(ContextCompat.getColor(ctx,
+                    latestPhoneGps.hasFix ? R.color.fh_green : R.color.fh_amber));
+        } else {
+            btnWardriveToggle.setText("Start Wardrive (Phone GPS)");
+            btnWardriveToggle.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_green));
+            if (latestLogging.scanLogActive) {
+                tvWardriveBanner.setText("Logging -> " + latestLogging.activeScanFile
+                        + " (" + latestLogging.scanLinesLogged + " lines)");
+                tvWardriveBanner.setTextColor(ContextCompat.getColor(ctx, R.color.fh_primary));
+            } else {
+                tvWardriveBanner.setText(latestLogging.phoneOnlyMode
+                        ? "Phone-only logging ON (Heltec flash unused)"
+                        : "Heltec flash logging enabled");
+                tvWardriveBanner.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+            }
+        }
+    }
+
     @Override
     public void onStart() {
         super.onStart();
@@ -285,6 +359,18 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         if (tvBtTimer != null) {
             tvBtTimer.setText(status.btTimer == 0 ? "BT: Manual" : ("BT: " + status.btTimer + "s"));
         }
+    }
+
+    @Override
+    public void onLoggingUpdated(FieldhubModels.LoggingState logging) {
+        latestLogging = logging;
+        updateWardriveBanner();
+    }
+
+    @Override
+    public void onPhoneGpsUpdated(FieldhubModels.PhoneGpsState gps) {
+        latestPhoneGps = gps;
+        updateWardriveBanner();
     }
 
     @Override
