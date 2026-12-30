@@ -3,6 +3,10 @@
 
 #include "BatteryInterface.h"
 #include "lang_var.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #include "cli_io.h"
+  #define Serial cliIO
+#endif
 BatteryInterface::BatteryInterface() {
 
 }
@@ -32,6 +36,10 @@ void BatteryInterface::RunSetup() {
     #ifdef BATTERY_ADC_PIN
         analogReadResolution(12);
         pinMode(BATTERY_ADC_PIN, INPUT);
+        #ifdef HELTEC_ADC_CTRL_PIN
+          pinMode(HELTEC_ADC_CTRL_PIN, OUTPUT);
+          digitalWrite(HELTEC_ADC_CTRL_PIN, LOW);
+        #endif
         this->has_adc_battery = true;
         // this->i2c_supported = true;
         Serial.println(F("Battery: ADC mode"));
@@ -90,13 +98,33 @@ void BatteryInterface::RunSetup() {
   #endif // HAS_BATTERY
 }
 
+int BatteryInterface::getBatteryMillivolts() {
+  #if defined(HAS_BATTERY) && defined(BATTERY_ADC_PIN)
+    if (!this->has_adc_battery) return -1;
+    #ifdef HELTEC_ADC_CTRL_PIN
+      digitalWrite(HELTEC_ADC_CTRL_PIN, HIGH);
+      delay(5);
+      uint32_t sum = 0;
+      for (int i = 0; i < 8; i++) sum += analogReadMilliVolts(BATTERY_ADC_PIN);
+      digitalWrite(HELTEC_ADC_CTRL_PIN, LOW);
+      // Heltec V4.3 R2 divider: 390 kOhm / 100 kOhm -> Vbat = 4.9 * Vadc
+      return (int)((sum / 8.0f) * 4.9f);
+    #else
+      return analogReadMilliVolts(BATTERY_ADC_PIN) * 2;
+    #endif
+  #else
+    return -1;
+  #endif
+}
+
 int8_t BatteryInterface::getBatteryLevel() {
 
   #ifdef HAS_BATTERY
 
     #ifdef BATTERY_ADC_PIN
       if (this->has_adc_battery) {
-        int voltage_mv = analogReadMilliVolts(BATTERY_ADC_PIN) * 2; // voltage divider ratio 2:1
+        int voltage_mv = this->getBatteryMillivolts();
+        if (voltage_mv < 0) return -1;
         if (voltage_mv <= 3300) return 0;
         if (voltage_mv >= 4150) return 100;
         return (int8_t)(((voltage_mv - 3300) * 100) / 850);

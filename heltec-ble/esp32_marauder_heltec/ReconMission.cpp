@@ -2,6 +2,10 @@
 
 #include "Buffer.h"
 #include "WiFiScan.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #include "cli_io.h"
+  #define Serial cliIO
+#endif
 #ifdef HAS_SCREEN
   #include "Display.h"
 #endif

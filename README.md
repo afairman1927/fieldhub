@@ -15,9 +15,10 @@ Firmware compiles. **ALWAYS test your hardware connections** Reticulum messaging
 
 | Folder | What it is |
 |---|---|
-| `cyd/` | ESP32-2432S028 firmware: ESP32 Marauder plus the FieldLink UART layer |
-| `heltec/` | Heltec WiFi LoRa 32 V4.3 R2 firmware: web console, OLED, Reticulum |
-| `heltec/libraries/` | Patched microReticulum and microStore |
+| `heltec-ble/` | **Standalone Heltec WiFi LoRa 32 V4.3 R2** build: full Marauder Wi-Fi/BT engine, 915 MHz US Reticulum LoRa, onboard GNSS, 7.875 MB LittleFS captures, BLE bridge, and Android Studio companion app (see `heltec-ble/README.md`) |
+| `cyd/` | Legacy two-board CYD ESP32-2432S028 firmware: ESP32 Marauder plus the FieldLink UART layer |
+| `heltec/` | Legacy two-board Heltec WiFi LoRa 32 V4.3 R2 firmware: web console, OLED, Reticulum |
+| `heltec/libraries/` | Patched microReticulum and microStore (shared with `heltec-ble/`) |
 | `tools/rns_peer.py` | PC test peer for Reticulum |
 
 ## Hardware

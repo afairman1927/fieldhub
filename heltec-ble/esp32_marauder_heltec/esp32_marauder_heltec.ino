@@ -7,6 +7,7 @@ https://www.online-utility.org/image/convert/to/XBM
 
 #include "configs.h"
 #include "fieldhub_heltec_ui.h"
+#include "net.h"
 #ifdef MARAUDER_WS_C5_35
   #include "ws_c5_exio.h"  // backlight PWM lives on the I/O expander
 #endif
@@ -337,6 +338,9 @@ void setup()
   #endif
   
   Serial.begin(115200);
+  #ifdef MARAUDER_HELTEC_BLE
+    cliIO.attachUsb(&Serial);
+  #endif
 
   #ifdef HAS_ACT_LED
     pinMode(ACT_LED_PIN, OUTPUT);
@@ -373,7 +377,7 @@ void setup()
     digitalWrite(TFT_CS, HIGH);
   #endif
   
-  #if defined(HAS_SD) && !defined(HAS_C5_SD)
+  #if defined(HAS_SD) && !defined(HAS_C5_SD) && !defined(HAS_FLASH_SD)
     pinMode(SD_CS, OUTPUT);
 
     delay(10);
@@ -443,7 +447,7 @@ void setup()
 
   if (type == nullptr || type[0] == '\0') {
     Serial.println(F("Current settings format not supported. Installing new default settings..."));
-    settings_obj.createDefaultSettings(SPIFFS);
+    settings_obj.createDefaultSettings(MARAUDER_SETTINGS_FS);
   }
 
   #ifndef HAS_SIMPLEX_DISPLAY
@@ -511,6 +515,7 @@ void setup()
   
   cli_obj.RunSetup();
   fieldhubUiBegin();
+  netBegin();
 }
 
 
@@ -590,6 +595,8 @@ void loop()
 
   #ifdef HAS_SCREEN
     delay(1);
+  #elif defined(MARAUDER_HELTEC_BLE)
+    delay(fieldhubHasActiveTransfer() ? 1 : 5);
   #else
     delay(50);
   #endif

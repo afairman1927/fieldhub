@@ -5,7 +5,13 @@
 
 #include "configs.h"
 
-#include "SPIFFS.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #include <LittleFS.h>
+  #define MARAUDER_SETTINGS_FS LittleFS
+#else
+  #include "SPIFFS.h"
+  #define MARAUDER_SETTINGS_FS SPIFFS
+#endif
 #include <FS.h>
 #include <ArduinoJson.h>
 

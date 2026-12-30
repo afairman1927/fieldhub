@@ -64,8 +64,8 @@ CBCCommon::CBCCommon()
  */
 CBCCommon::~CBCCommon()
 {
-    clean(iv);
-    clean(temp);
+    clean(iv, sizeof(iv));
+    clean(temp, sizeof(temp));
 }
 
 size_t CBCCommon::keySize() const
@@ -127,8 +127,8 @@ void CBCCommon::decrypt(uint8_t* output, const uint8_t* input, size_t len)
 void CBCCommon::clear()
 {
     blockCipher->clear();
-    clean(iv);
-    clean(temp);
+    clean(iv, sizeof(iv));
+    clean(temp, sizeof(temp));
     posn = 16;
 }
 

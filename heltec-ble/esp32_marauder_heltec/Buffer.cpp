@@ -1,6 +1,10 @@
 #include "Buffer.h"
 #include "PcapHeader.h"
 #include "lang_var.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #include "cli_io.h"
+  #define Serial cliIO
+#endif
 
 Buffer::Buffer(){
   bufA = (uint8_t*)malloc(BUF_SIZE);

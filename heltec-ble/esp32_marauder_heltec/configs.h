@@ -112,6 +112,8 @@
     #define HARDWARE_NAME "CYD 2432S028"
   #elif defined(MARAUDER_CYD_2USB)
     #define HARDWARE_NAME "CYD 2432S028 2USB"
+  #elif defined(MARAUDER_HELTEC_BLE)
+    #define HARDWARE_NAME "Heltec V4.3 FIELDHUB"
   #elif defined(MARAUDER_CYD_3_5_INCH)
     #define HARDWARE_NAME "CYD 3.5inch"
   #elif defined(MARAUDER_CYD_GUITION)
@@ -415,9 +417,27 @@
   #endif
 
   #ifdef MARAUDER_HELTEC_BLE
-    // Heltec V4.3 standalone: no CYD, no SD, no screen. Phone link is own BLE code (not Marauder's HAS_BT).
+    // Heltec WiFi LoRa 32 V4.3 R2 (ESP32-S3R2, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM)
+    // Standalone FIELDHUB: full Marauder Wi-Fi + BT + GPS + internal 7.8 MB LittleFS capture store + 915 MHz LoRa Reticulum.
     #define HAS_BUTTONS
     #define HAS_GPS
+    #define HAS_SD
+    #define USE_SD
+    #define HAS_FLASH_SD
+    #define HAS_PSRAM
+    #define HAS_BATTERY
+    #define HAS_BT
+    #define HAS_BT_REMOTE
+    #define HAS_NIMBLE_2
+    #define HAS_DIRECT_UPLOAD
+    #define BATTERY_ADC_PIN 1
+    #define HELTEC_ADC_CTRL_PIN 37
+    #define HELTEC_VEXT_PIN 36
+    #define HELTEC_LED_PIN 35
+    #define HELTEC_GNSS_EN_PIN 34
+    #define HELTEC_GNSS_WAKE_PIN 40
+    #define HELTEC_GNSS_RST_PIN 42
+    #define HELTEC_GNSS_PPS_PIN 41
   #endif
 
   #ifdef MARAUDER_CYD_2USB
@@ -3118,8 +3138,8 @@
       #define GPS_RX 27 // Now maybe we will be able to use CLI
     #elif defined(MARAUDER_HELTEC_BLE)
       #define GPS_SERIAL_INDEX 2
-      #define GPS_TX 5 // ESP32-S3 RX, wire to GPS module TX
-      #define GPS_RX 6 // ESP32-S3 TX, wire to GPS module RX
+      #define GPS_TX 39 // ESP32-S3 RX <- GNSS_TX on Heltec V4.3 R2 SH1.25-8P GNSS socket
+      #define GPS_RX 38 // ESP32-S3 TX -> GNSS_RX on Heltec V4.3 R2 SH1.25-8P GNSS socket
     #elif defined(MARAUDER_CYD_3_5_INCH)
       #define GPS_SERIAL_INDEX 2
       #define GPS_TX 21

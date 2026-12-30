@@ -1,5 +1,9 @@
 #include "SDInterface.h"
 #include "lang_var.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #include "cli_io.h"
+  #define Serial cliIO
+#endif
 
 // GCOVR_EXCL_START -- requires mounted SPIFFS and SD filesystems.
 namespace {
@@ -124,7 +128,26 @@ namespace {
 #endif
 
 bool SDInterface::initSD() {
-  #ifdef HAS_SD
+  #ifdef HAS_FLASH_SD
+    if (!LittleFS.begin(true)) {
+      Serial.println(F("Failed to mount internal LittleFS capture store"));
+      this->supported = false;
+      return false;
+    }
+    this->supported = true;
+    this->cardType = 1;
+    uint64_t totalBytes = LittleFS.totalBytes();
+    this->cardSizeMB = totalBytes / (1024ULL * 1024ULL);
+    if (this->cardSizeMB == 0) this->cardSizeMB = 1;
+    this->card_sz = String((unsigned long)this->cardSizeMB);
+    if (!LittleFS.exists("/SCRIPTS")) {
+      LittleFS.mkdir("/SCRIPTS");
+    }
+    this->sd_files = new LinkedList<String>();
+    Serial.printf("Mounted internal LittleFS (%u KB total, %u KB used)\n",
+                  (unsigned)(totalBytes / 1024ULL), (unsigned)(LittleFS.usedBytes() / 1024ULL));
+    return true;
+  #elif defined(HAS_SD)
     String display_string = "";
 
     #ifdef KIT
@@ -215,6 +238,7 @@ File SDInterface::getFile(String path) {
     //if (file)
     return file;
   }
+  return File();
 }
 
 bool SDInterface::removeFile(String file_path) {
@@ -228,6 +252,11 @@ bool SDInterface::removeFile(String file_path) {
 bool SDInterface::migrateSPIFFS(uint8_t operation, size_t& files_copied, size_t& bytes_copied, uint8_t& error) {
   files_copied = bytes_copied = error = 0;
 
+  #ifdef HAS_FLASH_SD
+    (void)operation;
+    error = 1;
+    return false;
+  #else
   if (!this->supported) {
     error = 1;
     return false;
@@ -305,6 +334,7 @@ bool SDInterface::migrateSPIFFS(uint8_t operation, size_t& files_copied, size_t&
 
   removeTree(SD, previous_path);
   return true;
+  #endif
 }
 // GCOVR_EXCL_STOP
 

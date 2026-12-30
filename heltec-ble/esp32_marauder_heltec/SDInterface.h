@@ -6,13 +6,21 @@
 #include "configs.h"
 
 #include "settings.h"
-#ifdef HAS_C5_SD
-  #include "FS.h"
-#endif
-#include "SD.h"
-#include "SPIFFS.h"
-#ifdef HAS_C5_SD
-  #include "SPI.h"
+#ifdef HAS_FLASH_SD
+  #include <FS.h>
+  #include <LittleFS.h>
+  #ifndef SD
+    #define SD LittleFS
+  #endif
+#else
+  #ifdef HAS_C5_SD
+    #include "FS.h"
+  #endif
+  #include "SD.h"
+  #include "SPIFFS.h"
+  #ifdef HAS_C5_SD
+    #include "SPI.h"
+  #endif
 #endif
 #include "Buffer.h"
 #include "FirmwareMetadata.h"

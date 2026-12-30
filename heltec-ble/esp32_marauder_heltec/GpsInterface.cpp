@@ -1,4 +1,8 @@
 #include "GpsInterface.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #include "cli_io.h"
+  #define Serial cliIO
+#endif
 
 #ifdef HAS_GPS
 
@@ -43,6 +47,16 @@ void GpsInterface::begin() {
     this->disable_queue(); //init the queue, disabled, kill NULLs
     nmea.setUnknownSentenceHandler(gps_nmea_notimp);
     return;
+  #endif
+
+  #ifdef MARAUDER_HELTEC_BLE
+    // Power up Heltec V4.3 R2 Vext rail and dedicated SH1.25-8P GNSS socket before UART probe.
+    pinMode(HELTEC_VEXT_PIN, OUTPUT);      digitalWrite(HELTEC_VEXT_PIN, LOW);
+    pinMode(HELTEC_GNSS_EN_PIN, OUTPUT);   digitalWrite(HELTEC_GNSS_EN_PIN, LOW);
+    pinMode(HELTEC_GNSS_WAKE_PIN, OUTPUT); digitalWrite(HELTEC_GNSS_WAKE_PIN, HIGH);
+    pinMode(HELTEC_GNSS_RST_PIN, OUTPUT);  digitalWrite(HELTEC_GNSS_RST_PIN, HIGH);
+    pinMode(HELTEC_GNSS_PPS_PIN, INPUT);
+    delay(250);
   #endif
 
   Serial2.begin(9600, SERIAL_8N1, GPS_TX, GPS_RX);

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/nav_console"
+        android:icon="@drawable/ic_tab_console"
+        android:title="@string/tab_console" />
+    <item
+        android:id="@+id/nav_reticulum"
+        android:icon="@drawable/ic_tab_lora"
+        android:title="@string/tab_reticulum" />
+    <item
+        android:id="@+id/nav_captures"
+        android:icon="@drawable/ic_tab_files"
+        android:title="@string/tab_captures" />
+    <item
+        android:id="@+id/nav_telemetry"
+        android:icon="@drawable/ic_tab_telemetry"
+        android:title="@string/tab_telemetry" />
+</menu>

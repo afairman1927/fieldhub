@@ -1,6 +1,10 @@
 #include "settings.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #include "cli_io.h"
+  #define Serial cliIO
+#endif
 
-static JsonObject findSavedWifiSetting(DynamicJsonDocument& json) {
+static JsonObject findSavedWifiSetting(JsonDocument& json) {
   JsonArray settings = json["Settings"].as<JsonArray>();
   for (JsonObject setting : settings) {
     if (strcmp(setting["name"] | "", SAVED_WIFI_KEY_NAME) == 0)
@@ -9,23 +13,23 @@ static JsonObject findSavedWifiSetting(DynamicJsonDocument& json) {
   return JsonObject();
 }
 
-static JsonObject ensureSavedWifiSetting(DynamicJsonDocument& json) {
+static JsonObject ensureSavedWifiSetting(JsonDocument& json) {
   JsonObject setting = findSavedWifiSetting(json);
   if (!setting.isNull())
     return setting;
 
   JsonArray settings = json["Settings"].as<JsonArray>();
-  setting = settings.createNestedObject();
+  setting = settings.add<JsonObject>();
   setting["name"] = SAVED_WIFI_KEY_NAME;
   setting["type"] = "wifi_list";
-  setting.createNestedArray("value");
-  JsonObject range = setting.createNestedObject("range");
+  setting["value"].to<JsonArray>();
+  JsonObject range = setting["range"].to<JsonObject>();
   range["min"] = 0;
   range["max"] = MAX_SAVED_WIFI_PROFILES;
   return setting;
 }
 
-static JsonObject findGeofenceSetting(DynamicJsonDocument& json) {
+static JsonObject findGeofenceSetting(JsonDocument& json) {
   for (JsonObject setting : json["Settings"].as<JsonArray>()) {
     if (strcmp(setting["name"] | "", GEOFENCES_KEY_NAME) == 0)
       return setting;
@@ -33,22 +37,22 @@ static JsonObject findGeofenceSetting(DynamicJsonDocument& json) {
   return JsonObject();
 }
 
-static JsonObject ensureGeofenceSetting(DynamicJsonDocument& json) {
+static JsonObject ensureGeofenceSetting(JsonDocument& json) {
   JsonObject setting = findGeofenceSetting(json);
   if (!setting.isNull()) return setting;
-  setting = json["Settings"].as<JsonArray>().createNestedObject();
+  setting = json["Settings"].as<JsonArray>().add<JsonObject>();
   setting["name"] = GEOFENCES_KEY_NAME;
   setting["type"] = "geofence_list";
-  setting.createNestedArray("value");
+  setting["value"].to<JsonArray>();
   setting["range"]["min"] = 0;
   setting["range"]["max"] = MAX_GEOFENCES;
   return setting;
 }
 
-static bool ensureCensorSetting(DynamicJsonDocument& json) {
+static bool ensureCensorSetting(JsonDocument& json) {
   for (JsonObject setting : json["Settings"].as<JsonArray>())
     if (strcmp(setting["name"] | "", "Censor") == 0) return false;
-  JsonObject setting = json["Settings"].as<JsonArray>().createNestedObject();
+  JsonObject setting = json["Settings"].as<JsonArray>().add<JsonObject>();
   setting["name"] = "Censor";
   setting["type"] = "bool";
   setting["value"] = false;
@@ -57,14 +61,14 @@ static bool ensureCensorSetting(DynamicJsonDocument& json) {
   return true;
 }
 
-static bool writeSettingsDocument(DynamicJsonDocument& json, String& cache) {
-  File file = SPIFFS.open("/settings.json", FILE_WRITE);
+static bool writeSettingsDocument(JsonDocument& json, String& cache) {
+  File file = MARAUDER_SETTINGS_FS.open("/settings.json", FILE_WRITE);
   if (!file) return false;
   const bool ok = serializeJson(json, file) > 0;
   file.close();
   if (ok) {
     // ArduinoJson appends when serializing into an existing String. Replace
-    // the cache so runtime readers see the document just written to SPIFFS,
+    // the cache so runtime readers see the document just written to flash,
     // rather than continuing to parse the stale document at the front.
     cache = "";
     serializeJson(json, cache);
@@ -78,7 +82,7 @@ static bool writeSettingsDocument(DynamicJsonDocument& json, String& cache) {
 // All loadSetting<T>() reads hit the cache; no heap is allocated on read.
 // ---------------------------------------------------------------------------
 void Settings::_buildCache() {
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
 
   if (deserializeJson(json, this->json_settings_string)) {
     Serial.println(F("_buildCache: could not parse json"));
@@ -120,33 +124,33 @@ void Settings::_buildCache() {
 String Settings::getSettingsString() { return this->json_settings_string; }
 
 bool Settings::begin() {
-  if (!SPIFFS.begin(FORMAT_SPIFFS_IF_FAILED)) {
+  if (!MARAUDER_SETTINGS_FS.begin(FORMAT_SPIFFS_IF_FAILED)) {
     return false;
   }
 
   File settingsFile;
 
-  // SPIFFS.remove("/settings.json"); // NEED TO REMOVE THIS LINE
+  // MARAUDER_SETTINGS_FS.remove("/settings.json"); // NEED TO REMOVE THIS LINE
 
-  if (SPIFFS.exists("/settings.json")) {
-    settingsFile = SPIFFS.open("/settings.json", FILE_READ);
+  if (MARAUDER_SETTINGS_FS.exists("/settings.json")) {
+    settingsFile = MARAUDER_SETTINGS_FS.open("/settings.json", FILE_READ);
 
     if (!settingsFile) {
       settingsFile.close();
-      if (this->createDefaultSettings(SPIFFS))
+      if (this->createDefaultSettings(MARAUDER_SETTINGS_FS))
         return true;
       else
         return false;
     }
   } else {
-    if (this->createDefaultSettings(SPIFFS))
+    if (this->createDefaultSettings(MARAUDER_SETTINGS_FS))
       return true;
     else
       return false;
   }
 
   String json_string;
-  DynamicJsonDocument jsonBuffer(JSON_SETTING_SIZE);
+  JsonDocument jsonBuffer;
   DeserializationError error = deserializeJson(jsonBuffer, settingsFile);
   if (error)
     Serial.println(error.f_str());
@@ -168,7 +172,7 @@ bool Settings::begin() {
   // One-time, backward-compatible migration of the previous single profile.
   JsonArray saved_wifi = saved_wifi_setting["value"].as<JsonArray>();
   if (saved_wifi.isNull()) {
-    saved_wifi = saved_wifi_setting.createNestedArray("value");
+    saved_wifi = saved_wifi_setting["value"].to<JsonArray>();
     settings_changed = true;
   }
   if (saved_wifi.size() == 0) {
@@ -182,7 +186,7 @@ bool Settings::begin() {
         legacy_password = setting["value"] | "";
     }
     if (legacy_ssid[0] != '\0') {
-      JsonObject profile = saved_wifi.createNestedObject();
+      JsonObject profile = saved_wifi.add<JsonObject>();
       profile["ssid"] = legacy_ssid;
       profile["password"] = legacy_password;
       settings_changed = true;
@@ -190,7 +194,7 @@ bool Settings::begin() {
   }
 
   if (settings_changed) {
-    File updated_settings = SPIFFS.open("/settings.json", FILE_WRITE);
+    File updated_settings = MARAUDER_SETTINGS_FS.open("/settings.json", FILE_WRITE);
     if (!updated_settings)
       return false;
     serializeJson(jsonBuffer, updated_settings);
@@ -216,7 +220,7 @@ template <typename T> T Settings::loadSetting(const char* key) {}
 // Get type int settings
 template <> int Settings::loadSetting<int>(const char* key) {
   // No int settings are defined currently; fall back to parsing if ever added.
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   deserializeJson(json, this->json_settings_string);
 
   for (int i = 0; i < (int)json["Settings"].size(); i++) {
@@ -243,7 +247,7 @@ template <> String Settings::loadSetting<String>(const char* key) {
     return _cache.wdg_key;
 
   // Unknown String key: fall back to JSON so the setting can be auto-created.
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   deserializeJson(json, this->json_settings_string);
 
   for (int i = 0; i < (int)json["Settings"].size(); i++) {
@@ -258,7 +262,7 @@ template <> String Settings::loadSetting<String>(const char* key) {
   // Serial.println(". Creating...");
 
   if (this->createDefaultSettings(
-          SPIFFS,
+          MARAUDER_SETTINGS_FS,
           true,
           json["Settings"].size(),
           "String",
@@ -286,7 +290,7 @@ template <> bool Settings::loadSetting<bool>(const char* key) {
     return _cache.ChanHop;
 
   // Unknown bool key: fall back to JSON so the setting can be auto-created.
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   deserializeJson(json, this->json_settings_string);
 
   for (int i = 0; i < (int)json["Settings"].size(); i++) {
@@ -301,7 +305,7 @@ template <> bool Settings::loadSetting<bool>(const char* key) {
   // Serial.print(key);
   // Serial.println(". Creating...");
 
-  if (this->createDefaultSettings(SPIFFS, true, json["Settings"].size(), "bool", key))
+  if (this->createDefaultSettings(MARAUDER_SETTINGS_FS, true, json["Settings"].size(), "bool", key))
     return true;
 
   return false;
@@ -330,7 +334,7 @@ template <> uint8_t Settings::loadSetting<uint8_t>(const char* key) {
   if (strcmp(key, "ChanHop") == 0)
     return (uint8_t)_cache.ChanHop;
 
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   deserializeJson(json, this->json_settings_string);
 
   for (int i = 0; i < (int)json["Settings"].size(); i++) {
@@ -344,14 +348,14 @@ template <> uint8_t Settings::loadSetting<uint8_t>(const char* key) {
 }
 
 // ---------------------------------------------------------------------------
-// saveSetting — writes SPIFFS, updates json_settings_string, rebuilds cache.
+// saveSetting — writes flash FS, updates json_settings_string, rebuilds cache.
 // ---------------------------------------------------------------------------
 
 template <typename T>
 T Settings::saveSetting(const char* key, bool value) {}
 
 template <> bool Settings::saveSetting<bool>(const char* key, bool value) {
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
 
   if (deserializeJson(json, this->json_settings_string)) {
     return false;
@@ -365,7 +369,7 @@ template <> bool Settings::saveSetting<bool>(const char* key, bool value) {
     if (strcmp(setting_name, key) == 0) {
       json["Settings"][i]["value"] = value;
 
-      File settingsFile = SPIFFS.open("/settings.json", FILE_WRITE);
+      File settingsFile = MARAUDER_SETTINGS_FS.open("/settings.json", FILE_WRITE);
 
       if (!settingsFile) {
         return false;
@@ -407,7 +411,7 @@ template <typename T>
 T Settings::saveSetting(const char* key, String value) {}
 
 template <> bool Settings::saveSetting<bool>(const char* key, String value) {
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
 
   if (deserializeJson(json, this->json_settings_string)) {
     return false;
@@ -421,7 +425,7 @@ template <> bool Settings::saveSetting<bool>(const char* key, String value) {
     if (strcmp(setting_name, key) == 0) {
       json["Settings"][i]["value"] = value;
 
-      File settingsFile = SPIFFS.open("/settings.json", FILE_WRITE);
+      File settingsFile = MARAUDER_SETTINGS_FS.open("/settings.json", FILE_WRITE);
 
       if (!settingsFile) {
         return false;
@@ -478,15 +482,15 @@ bool Settings::toggleSetting(const char* key) {
 // ---------------------------------------------------------------------------
 
 String Settings::setting_index_to_name(int i) {
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
 
   deserializeJson(json, this->json_settings_string);
 
-  return json["Settings"][i]["name"];
+  return json["Settings"][i]["name"].as<String>();
 }
 
 int Settings::getNumberSettings() {
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
 
   deserializeJson(json, this->json_settings_string);
 
@@ -496,7 +500,7 @@ int Settings::getNumberSettings() {
 const char* Settings::getSettingType(const char* key) {
   static char type_buf[16];  // persistent buffer (adjust size if needed)
 
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   deserializeJson(json, this->json_settings_string);
 
   for (int i = 0; i < (int)json["Settings"].size(); i++) {
@@ -517,7 +521,7 @@ const char* Settings::getSettingType(const char* key) {
 }
 
 void Settings::printJsonSettings(String json_string) {
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
 
   deserializeJson(json, json_string);
 
@@ -548,7 +552,7 @@ bool Settings::createDefaultSettings(fs::FS &fs, bool spec, uint8_t index, const
   String settings_string;
 
   if (!spec) {
-    DynamicJsonDocument jsonBuffer(JSON_SETTING_SIZE);
+    JsonDocument jsonBuffer;
 
     jsonBuffer["Settings"][0]["name"] = "ForcePMKID";
     jsonBuffer["Settings"][0]["type"] = "bool";
@@ -618,13 +622,13 @@ bool Settings::createDefaultSettings(fs::FS &fs, bool spec, uint8_t index, const
 
     jsonBuffer["Settings"][11]["name"] = SAVED_WIFI_KEY_NAME;
     jsonBuffer["Settings"][11]["type"] = "wifi_list";
-    jsonBuffer["Settings"][11].createNestedArray("value");
+    jsonBuffer["Settings"][11]["value"].to<JsonArray>();
     jsonBuffer["Settings"][11]["range"]["min"] = 0;
     jsonBuffer["Settings"][11]["range"]["max"] = MAX_SAVED_WIFI_PROFILES;
 
     jsonBuffer["Settings"][12]["name"] = GEOFENCES_KEY_NAME;
     jsonBuffer["Settings"][12]["type"] = "geofence_list";
-    jsonBuffer["Settings"][12].createNestedArray("value");
+    jsonBuffer["Settings"][12]["value"].to<JsonArray>();
     jsonBuffer["Settings"][12]["range"]["min"] = 0;
     jsonBuffer["Settings"][12]["range"]["max"] = MAX_GEOFENCES;
 
@@ -637,7 +641,7 @@ bool Settings::createDefaultSettings(fs::FS &fs, bool spec, uint8_t index, const
     serializeJson(jsonBuffer, settingsFile);
     serializeJson(jsonBuffer, settings_string);
   } else {
-    DynamicJsonDocument json(JSON_SETTING_SIZE);
+    JsonDocument json;
 
     if (deserializeJson(json, this->json_settings_string)) {
       settingsFile.close();
@@ -678,7 +682,7 @@ bool Settings::createDefaultSettings(fs::FS &fs, bool spec, uint8_t index, const
 }
 
 uint8_t Settings::getSavedWifiCount() {
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   if (deserializeJson(json, this->json_settings_string))
     return 0;
   JsonObject setting = findSavedWifiSetting(json);
@@ -691,7 +695,7 @@ uint8_t Settings::getSavedWifiCount() {
 bool Settings::loadSavedWifiCredential(uint8_t index, String& ssid, String& password) {
   ssid = "";
   password = "";
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   if (deserializeJson(json, this->json_settings_string))
     return false;
   JsonObject setting = findSavedWifiSetting(json);
@@ -707,7 +711,7 @@ WifiCredentialSaveResult Settings::saveWifiCredential(const String& ssid, const 
   if (ssid.length() == 0 || ssid.length() > 32 || password.length() > 63)
     return WIFI_CREDENTIAL_ERROR;
 
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   if (deserializeJson(json, this->json_settings_string))
     return WIFI_CREDENTIAL_ERROR;
   JsonObject setting = ensureSavedWifiSetting(json);
@@ -727,7 +731,7 @@ WifiCredentialSaveResult Settings::saveWifiCredential(const String& ssid, const 
     result = WIFI_CREDENTIAL_UPDATED;
   }
   else if (profiles.size() < MAX_SAVED_WIFI_PROFILES) {
-    profiles.createNestedObject();
+    profiles.add<JsonObject>();
     target_index = profiles.size() - 1;
   }
   else if (replace_index >= 0 && replace_index < (int8_t)profiles.size()) {
@@ -752,7 +756,7 @@ WifiCredentialSaveResult Settings::saveWifiCredential(const String& ssid, const 
 }
 
 bool Settings::removeSavedWifiCredential(uint8_t index) {
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   if (deserializeJson(json, this->json_settings_string))
     return false;
   JsonObject setting = findSavedWifiSetting(json);
@@ -779,7 +783,7 @@ bool Settings::markSavedWifiSuccessful(uint8_t index) {
 bool Settings::loadGeofence(uint8_t index, GeofenceConfig& geofence) {
   geofence = GeofenceConfig();
   if (index >= MAX_GEOFENCES) return false;
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   if (deserializeJson(json, this->json_settings_string)) return false;
   JsonArray entries = findGeofenceSetting(json)["value"].as<JsonArray>();
   for (JsonObject entry : entries) {
@@ -800,12 +804,12 @@ bool Settings::saveGeofence(uint8_t index, const GeofenceConfig& geofence) {
       !isfinite(geofence.longitude) || geofence.latitude < -90.0 || geofence.latitude > 90.0 ||
       geofence.longitude < -180.0 || geofence.longitude > 180.0 ||
       geofence.radiusMiles < 0.1f || geofence.radiusMiles > 1.0f) return false;
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   if (deserializeJson(json, this->json_settings_string)) return false;
   JsonArray entries = ensureGeofenceSetting(json)["value"].as<JsonArray>();
   JsonObject target;
   for (JsonObject entry : entries) if ((uint8_t)(entry["slot"] | 255) == index) target = entry;
-  if (target.isNull()) target = entries.createNestedObject();
+  if (target.isNull()) target = entries.add<JsonObject>();
   target["slot"] = index;
   target["enabled"] = true;
   target["name"] = geofence.name;
@@ -817,7 +821,7 @@ bool Settings::saveGeofence(uint8_t index, const GeofenceConfig& geofence) {
 
 bool Settings::clearGeofence(uint8_t index) {
   if (index >= MAX_GEOFENCES) return false;
-  DynamicJsonDocument json(JSON_SETTING_SIZE);
+  JsonDocument json;
   if (deserializeJson(json, this->json_settings_string)) return false;
   JsonArray entries = ensureGeofenceSetting(json)["value"].as<JsonArray>();
   for (uint8_t i = 0; i < entries.size(); i++) {
