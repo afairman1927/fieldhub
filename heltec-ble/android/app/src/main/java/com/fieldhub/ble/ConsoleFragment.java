@@ -25,9 +25,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Live Marauder CLI console, Phone-GPS Wardriving banner, categorized Wi-Fi & BT quick-scan controls,
- * BT auto-stop timer selector, and 6 editable NVS macros.
- * All routine network scans and wardriving sessions log locally on the phone (zero Heltec flash writes).
+ * Live Marauder CLI console, Phone-GPS Wardriving banner, categorized Wi-Fi, Flock/Tracker/BT,
+ * and List/Info quick-scan chips, interactive Tools picker (Foxhunt, CSI Motion, RemoteID,
+ * Recon, Channel/Lists, LAN Discovery), BT auto-stop timer selector, and 6 editable NVS macros.
  */
 public class ConsoleFragment extends Fragment implements FieldhubBleManager.Listener {
 
@@ -45,15 +45,19 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private FieldhubModels.PhoneGpsState latestPhoneGps = new FieldhubModels.PhoneGpsState();
 
     private static final String[] WIFI_CMDS = {
-            "scanall", "scanap", "scansta", "sniffbeacon", "sniffprobe",
-            "sniffraw", "sniffdeauth", "sniffpmkid", "sniffpwn",
-            "remoteid", "packetcount", "recon"
+            "scanall", "sniffbeacon", "sniffprobe", "sniffdeauth", "sniffraw",
+            "sniffpinescan", "sniffmultissid", "mactrack", "packetcount", "recon wifi"
     };
-    private static final String[] BT_CMDS = {
-            "sniffbt", "sniffairtag", "sniffskim", "wardrive -b", "sniffbt -t 30"
+    private static final String[] TRACKER_BT_CMDS = {
+            "sniffbt -t flock", "sniffbt -t airtag", "sniffbt -t flipper",
+            "sniffbt -t meta", "sniffbt -t ibeacon", "sniffbt",
+            "sniffskim", "remoteid scan", "recon ble"
     };
     private static final String[] INFO_CMDS = {
-            "list -a", "list -s", "list -c", "info", "settings", "help"
+            "list -a", "list -c", "list -s", "list -p", "list -b",
+            "list -t", "list -f", "list -x", "list -m", "list -i",
+            "remoteid list", "recon status", "csimotion status",
+            "info", "settings", "help"
     };
 
     @Nullable
@@ -98,19 +102,23 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
         // Quick-scan chips rows
         root.addView(makeChipRow(ctx, "Wi-Fi", WIFI_CMDS, R.color.fh_primary));
-        root.addView(makeChipRow(ctx, "BT (auto-resume)", BT_CMDS, R.color.fh_amber));
-        root.addView(makeChipRow(ctx, "Lists/Info", INFO_CMDS, R.color.fh_surface_alt));
+        root.addView(makeChipRow(ctx, "Flock/BT", TRACKER_BT_CMDS, R.color.fh_amber));
+        root.addView(makeChipRow(ctx, "Lists", INFO_CMDS, R.color.fh_surface_alt));
 
-        // Macros + BT timer toolbar
+        // Tools + BT timer + log actions toolbar
         LinearLayout tools = new LinearLayout(ctx);
         tools.setOrientation(LinearLayout.HORIZONTAL);
         tools.setPadding(0, dp(4), 0, dp(4));
 
+        MaterialButton btnTools = smallBtn(ctx, "Tools", R.color.fh_primary);
+        btnTools.setOnClickListener(v -> showToolsMenu());
+        tools.addView(btnTools);
+
         tvBtTimer = new TextView(ctx);
-        tvBtTimer.setText("BT Timer: 45s");
+        tvBtTimer.setText("BT: 45s");
         tvBtTimer.setTextColor(ContextCompat.getColor(ctx, R.color.fh_amber));
         tvBtTimer.setTextSize(12);
-        tvBtTimer.setPadding(dp(6), dp(6), dp(10), dp(6));
+        tvBtTimer.setPadding(dp(4), dp(6), dp(8), dp(6));
         tvBtTimer.setOnClickListener(v -> showBtTimerPicker());
         tools.addView(tvBtTimer);
 
@@ -118,7 +126,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         btnClear.setOnClickListener(v -> ble.clearConsole());
         tools.addView(btnClear);
 
-        MaterialButton btnCopy = smallBtn(ctx, "Copy Log", R.color.fh_surface_alt);
+        MaterialButton btnCopy = smallBtn(ctx, "Copy", R.color.fh_surface_alt);
         btnCopy.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
@@ -132,7 +140,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         cbAuto.setText("Scroll");
         cbAuto.setChecked(true);
         cbAuto.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
-        cbAuto.setTextSize(12);
+        cbAuto.setTextSize(11);
         cbAuto.setOnCheckedChangeListener((b, checked) -> autoScroll = checked);
         tools.addView(cbAuto);
         root.addView(tools);
@@ -168,7 +176,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
 
         etCmd = new EditText(ctx);
-        etCmd.setHint("Marauder or fh command (e.g. scanall, wardrive)");
+        etCmd.setHint("Marauder or fh command (e.g. sniffbt -t flock)");
         etCmd.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         etCmd.setHintTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
         etCmd.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface));
@@ -192,6 +200,245 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         root.addView(inputRow);
 
         return root;
+    }
+
+    private void showToolsMenu() {
+        String[] items = {
+                "Flock & Tracker Detectors",
+                "Foxhunt (Signal Strength)",
+                "CSI Motion Monitor",
+                "RemoteID Drone Tracker",
+                "Recon Mission",
+                "Channel, Lists & Geofence",
+                "LAN Discovery (Ping / ARP / Ports)"
+        };
+        new AlertDialog.Builder(requireContext())
+                .setTitle("CYD / Marauder Tools")
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0: showFlockTrackerDialog(); break;
+                        case 1: showFoxhuntDialog(); break;
+                        case 2: showCsiMotionDialog(); break;
+                        case 3: showRemoteIdDialog(); break;
+                        case 4: showReconDialog(); break;
+                        case 5: showListsChannelDialog(); break;
+                        case 6: showLanDiscoveryDialog(); break;
+                    }
+                })
+                .show();
+    }
+
+    private void showFlockTrackerDialog() {
+        String[] labels = {
+                "Flock Camera Detector (sniffbt -t flock)",
+                "AirTag / FindMy Detector (sniffbt -t airtag)",
+                "Flipper Zero Detector (sniffbt -t flipper)",
+                "Meta Glasses Detector (sniffbt -t meta)",
+                "iBeacon Detector (sniffbt -t ibeacon)",
+                "BLE Card Skimmer Detector (sniffskim)",
+                "Wi-Fi Pineapple Detector (sniffpinescan)",
+                "Multi-SSID Beacon Detector (sniffmultissid)",
+                "Follower / MAC Tracker (mactrack)"
+        };
+        String[] cmds = {
+                "sniffbt -t flock", "sniffbt -t airtag", "sniffbt -t flipper",
+                "sniffbt -t meta", "sniffbt -t ibeacon", "sniffskim",
+                "sniffpinescan", "sniffmultissid", "mactrack"
+        };
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Flock & Tracker Detectors")
+                .setItems(labels, (d, which) -> ble.sendCliCommand(cmds[which], true))
+                .show();
+    }
+
+    private void showFoxhuntDialog() {
+        Context ctx = requireContext();
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(10), dp(16), dp(10));
+
+        String[] types = {
+                "Wi-Fi AP (-w <ap_idx>)",
+                "Wi-Fi Station (-s <ap_idx> <sta_idx>)",
+                "BLE Device (-b <ble_idx>)",
+                "FindMy / AirTag (-t <idx>)",
+                "Flipper Zero (-f <idx>)",
+                "PineScan (-p <idx>)",
+                "MultiSSID (-m <idx>)"
+        };
+        String[] flags = {"-w", "-s", "-b", "-t", "-f", "-p", "-m"};
+
+        Spinner spType = new Spinner(ctx);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_item, types);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spType.setAdapter(ad);
+        box.addView(spType);
+
+        EditText etIdx = new EditText(ctx);
+        etIdx.setHint("Index (or 'apIdx staIdx' for -s)");
+        etIdx.setInputType(InputType.TYPE_CLASS_TEXT);
+        box.addView(etIdx);
+
+        new AlertDialog.Builder(ctx)
+                .setTitle("Foxhunt (RSSI Tracker)")
+                .setView(box)
+                .setPositiveButton("Start Foxhunt", (d, w) -> {
+                    String args = etIdx.getText().toString().trim();
+                    if (args.isEmpty()) {
+                        Toast.makeText(ctx, "Enter a target index (run list first)", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String flag = flags[spType.getSelectedItemPosition()];
+                    ble.sendCliCommand("foxhunt " + flag + " " + args, true);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showCsiMotionDialog() {
+        Context ctx = requireContext();
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(10), dp(16), dp(10));
+
+        EditText etApIdx = new EditText(ctx);
+        etApIdx.setHint("AP index from 'list -a' (e.g. 0)");
+        etApIdx.setInputType(InputType.TYPE_CLASS_NUMBER);
+        box.addView(etApIdx);
+
+        new AlertDialog.Builder(ctx)
+                .setTitle("CSI Motion Monitor")
+                .setMessage("Run scanall + stopscan + list -a first, then enter a nearby AP index. Keep Heltec still for 30s to calibrate.")
+                .setView(box)
+                .setPositiveButton("Start", (d, w) -> {
+                    String idx = etApIdx.getText().toString().trim();
+                    if (idx.isEmpty()) idx = "0";
+                    ble.sendCliCommand("csimotion start " + idx, true);
+                })
+                .setNeutralButton("Recalibrate", (d, w) -> ble.sendCliCommand("csimotion recalibrate", true))
+                .setNegativeButton("Status", (d, w) -> ble.sendCliCommand("csimotion status", true))
+                .show();
+    }
+
+    private void showRemoteIdDialog() {
+        Context ctx = requireContext();
+        String[] labels = {
+                "Scan all RemoteID drones (remoteid scan)",
+                "List detected drones (remoteid list)",
+                "Track drone by index (remoteid track <idx>)",
+                "Clear RemoteID list (remoteid clear)"
+        };
+        new AlertDialog.Builder(ctx)
+                .setTitle("RemoteID Drone Receiver")
+                .setItems(labels, (d, which) -> {
+                    if (which == 0) ble.sendCliCommand("remoteid scan", true);
+                    else if (which == 1) ble.sendCliCommand("remoteid list", true);
+                    else if (which == 3) ble.sendCliCommand("remoteid clear", true);
+                    else promptSingleArg("Track RemoteID Index", "Drone index (from remoteid list)",
+                            InputType.TYPE_CLASS_NUMBER, idx -> ble.sendCliCommand("remoteid track " + idx, true));
+                })
+                .show();
+    }
+
+    private void showReconDialog() {
+        String[] labels = {
+                "Start Wi-Fi Recon (recon wifi)",
+                "Start BLE Recon (recon ble)",
+                "Recon Status (recon status)",
+                "Stop Recon (recon stop)"
+        };
+        String[] cmds = {"recon wifi", "recon ble", "recon status", "recon stop"};
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Recon Mission")
+                .setItems(labels, (d, which) -> ble.sendCliCommand(cmds[which], true))
+                .show();
+    }
+
+    private void showListsChannelDialog() {
+        String[] labels = {
+                "Set Wi-Fi Channel (channel -s <1-14>)",
+                "Show Current Channel (channel)",
+                "AP Detailed Info (info -a <idx>)",
+                "Select AP Index(es) (select -a <idx>)",
+                "Clear AP List (clearlist -a)",
+                "Clear Station List (clearlist -c)",
+                "Clear SSID List (clearlist -s)",
+                "List Geofences (geofence list)"
+        };
+        new AlertDialog.Builder(requireContext())
+                .setTitle("Channel, Lists & Geofence")
+                .setItems(labels, (d, which) -> {
+                    switch (which) {
+                        case 0:
+                            promptSingleArg("Set Wi-Fi Channel", "Channel 1-14", InputType.TYPE_CLASS_NUMBER,
+                                    ch -> ble.sendCliCommand("channel -s " + ch, true));
+                            break;
+                        case 1: ble.sendCliCommand("channel", true); break;
+                        case 2:
+                            promptSingleArg("AP Info", "AP index from list -a", InputType.TYPE_CLASS_NUMBER,
+                                    idx -> ble.sendCliCommand("info -a " + idx, true));
+                            break;
+                        case 3:
+                            promptSingleArg("Select APs", "Comma-separated indices (e.g. 0,2)", InputType.TYPE_CLASS_TEXT,
+                                    idx -> ble.sendCliCommand("select -a " + idx, true));
+                            break;
+                        case 4: ble.sendCliCommand("clearlist -a", true); break;
+                        case 5: ble.sendCliCommand("clearlist -c", true); break;
+                        case 6: ble.sendCliCommand("clearlist -s", true); break;
+                        case 7: ble.sendCliCommand("geofence list", true); break;
+                    }
+                })
+                .show();
+    }
+
+    private void showLanDiscoveryDialog() {
+        String[] labels = {
+                "Ping Scan Subnet (pingscan)",
+                "ARP Discovery (arpscan)",
+                "List Discovered IPs (list -i)",
+                "Port Scan Host by IP Index (portscan -a -t <idx>)",
+                "Port Scan Subnet Service (portscan -s http/ssh/https)"
+        };
+        new AlertDialog.Builder(requireContext())
+                .setTitle("LAN Discovery (after join)")
+                .setItems(labels, (d, which) -> {
+                    switch (which) {
+                        case 0: ble.sendCliCommand("pingscan", true); break;
+                        case 1: ble.sendCliCommand("arpscan", true); break;
+                        case 2: ble.sendCliCommand("list -i", true); break;
+                        case 3:
+                            promptSingleArg("Port Scan Host", "IP index from list -i", InputType.TYPE_CLASS_NUMBER,
+                                    idx -> ble.sendCliCommand("portscan -a -t " + idx, true));
+                            break;
+                        case 4:
+                            promptSingleArg("Port Scan Service", "ssh / telnet / dns / http / smtp / https / rdp",
+                                    InputType.TYPE_CLASS_TEXT,
+                                    svc -> ble.sendCliCommand("portscan -s " + svc, true));
+                            break;
+                    }
+                })
+                .show();
+    }
+
+    private interface ArgCallback {
+        void onSubmit(String value);
+    }
+
+    private void promptSingleArg(String title, String hint, int inputType, ArgCallback cb) {
+        Context ctx = requireContext();
+        EditText et = new EditText(ctx);
+        et.setHint(hint);
+        et.setInputType(inputType);
+        et.setPadding(dp(16), dp(10), dp(16), dp(10));
+        new AlertDialog.Builder(ctx)
+                .setTitle(title)
+                .setView(et)
+                .setPositiveButton("Run", (d, w) -> {
+                    String val = et.getText().toString().trim();
+                    if (!val.isEmpty()) cb.onSubmit(val);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private View makeChipRow(Context ctx, String label, String[] cmds, int bgColorRes) {

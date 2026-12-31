@@ -3,6 +3,11 @@
 #include "net.h"
 #include "WiFiScan.h"
 #include "settings.h"
+#include "ReconMission.h"
+#if defined(HAS_CSI_MOTION)
+  #include "CsiMotionMonitor.h"
+  extern CsiMotionMonitor csi_motion_obj;
+#endif
 #ifdef HAS_GPS
   #include "GpsInterface.h"
   extern GpsInterface gps_obj;
@@ -24,6 +29,7 @@
 
 extern WiFiScan wifi_scan_obj;
 extern Settings settings_obj;
+extern ReconMission recon_obj;
 
 static constexpr int FH_OLED_SDA = 17, FH_OLED_SCL = 18, FH_OLED_RST = 21;
 static constexpr int FH_VEXT = 36;
@@ -36,8 +42,8 @@ static U8G2_SSD1306_128X64_NONAME_F_HW_I2C fhOled(U8G2_R0, FH_OLED_RST, FH_OLED_
 static Preferences fhPrefs;
 
 static const char* FH_MENU[] = {
-  "Status", "scanall", "sniffbeacon", "sniffprobe", "sniffbt",
-  "wardrive", "stopscan", "RNS Announce", "Macro 1", "Macro 2", "Restart"
+  "Status", "scanall", "sniffbeacon", "sniffprobe", "Flock Sniff", "sniffbt",
+  "stopscan", "RNS Announce", "Macro 1", "Macro 2", "Restart"
 };
 static constexpr int FH_MENU_COUNT = sizeof(FH_MENU) / sizeof(FH_MENU[0]);
 
@@ -402,22 +408,20 @@ static void dispatchToMarauder(String line) {
   line.trim();
   if (!line.length()) return;
 
-  // Extract optional "-t <sec>" timer for BT scans so phone link auto-resumes.
+  // Extract optional "--dur <sec>" per-command BT auto-stop timer without colliding
+  // with Marauder's own "-t <type|index>" flags (e.g. "sniffbt -t flock --dur 60").
   String low = line;
   low.toLowerCase();
-  bool isBtCmd = low.startsWith("sniffbt") || low.startsWith("wardrive -b") ||
-                 low.startsWith("sniffskim") || low.startsWith("sniffairtag") ||
-                 low.startsWith("sniffpwn") || low.startsWith("bt");
-  int tIdx = low.indexOf(" -t ");
-  if (isBtCmd && tIdx > 0) {
-    String tail = line.substring(tIdx + 4);
+  int durIdx = low.indexOf(" --dur ");
+  if (durIdx > 0) {
+    String tail = line.substring(durIdx + 7);
     tail.trim();
     int sp = tail.indexOf(' ');
     String secStr = sp > 0 ? tail.substring(0, sp) : tail;
     long sec = secStr.toInt();
     if (sec >= 5 && sec <= 3600) {
       fhBtAutoStopAt = millis() + (uint32_t)sec * 1000UL;
-      String cleaned = line.substring(0, tIdx);
+      String cleaned = line.substring(0, durIdx);
       if (sp > 0) cleaned += tail.substring(sp);
       line = cleaned;
       line.trim();
@@ -433,7 +437,10 @@ static void dispatchToMarauder(String line) {
     fhBtAutoStopAt = 0;
   } else if (verb.startsWith("scan") || verb.startsWith("sniff") || verb == "wardrive" ||
              verb == "remoteid" || verb == "gpstracker" || verb == "packetcount" ||
-             verb == "evilportal" || verb == "attack" || verb == "recon") {
+             verb == "evilportal" || verb == "karma" || verb == "attack" || verb == "recon" ||
+             verb == "csimotion" || verb == "foxhunt" || verb == "mactrack" ||
+             verb == "pingscan" || verb == "portscan" || verb == "arpscan" ||
+             verb == "blespam" || verb == "spoofat" || verb == "findmy") {
     fhActiveScanName = verb;
   }
   fhNote = line.substring(0, 18);
@@ -588,6 +595,10 @@ static void handleControlCommand(const String& raw) {
     fhMacroQueue = "";
     abortDownload();
     fhBtAutoStopAt = 0;
+    if (recon_obj.active()) recon_obj.stop();
+    #if defined(HAS_CSI_MOTION)
+      if (csi_motion_obj.active()) csi_motion_obj.stop();
+    #endif
     dispatchToMarauder("stopscan");
     cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"stop\"}");
   } else {
@@ -640,6 +651,20 @@ static void serviceMacros() {
 }
 
 // ---------- PRG Button & OLED Dashboard ----------
+static void stopAllFirmwareScans() {
+  fhMacroQueue = "";
+  fhBtAutoStopAt = 0;
+  abortDownload();
+  if (recon_obj.active()) recon_obj.stop();
+  #if defined(HAS_CSI_MOTION)
+    if (csi_motion_obj.active()) csi_motion_obj.stop();
+  #endif
+  wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
+  fieldhubBleResumeAfterBt();
+  fhActiveScanName = "";
+  fhNote = "Stopped";
+}
+
 static void fhSelectMenu() {
   if (fhMenu == 0) return;
   if (fhMenu == FH_MENU_COUNT - 1) { ESP.restart(); return; }
@@ -649,14 +674,14 @@ static void fhSelectMenu() {
     fhNote = "RNS announce";
     return;
   }
+  if (strcmp(item, "Flock Sniff") == 0) {
+    dispatchToMarauder(String("sniffbt -t flock"));
+    return;
+  }
   if (strcmp(item, "Macro 1") == 0) { startMacroSlot(0); return; }
   if (strcmp(item, "Macro 2") == 0) { startMacroSlot(1); return; }
   if (strcmp(item, "stopscan") == 0) {
-    fhMacroQueue = "";
-    fhBtAutoStopAt = 0;
-    wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
-    fhActiveScanName = "";
-    fhNote = "Stopped";
+    stopAllFirmwareScans();
     return;
   }
   dispatchToMarauder(String(item));
@@ -678,12 +703,7 @@ static void fhServiceButton() {
   }
   if (stable == LOW && !held && now - downAt >= 5000) {
     held = true;
-    fhMacroQueue = "";
-    fhBtAutoStopAt = 0;
-    abortDownload();
-    wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
-    fhActiveScanName = "";
-    fhNote = "Stopped";
+    stopAllFirmwareScans();
     fhMenu = 0;
   }
 }
@@ -779,9 +799,7 @@ void fieldhubUiService() {
 
   // Timed auto-stop for BT scans so the BLE phone link automatically resumes.
   if (fhBtAutoStopAt != 0 && (int32_t)(now - fhBtAutoStopAt) >= 0) {
-    fhBtAutoStopAt = 0;
-    wifi_scan_obj.StartScan(WIFI_SCAN_OFF);
-    fhActiveScanName = "";
+    stopAllFirmwareScans();
   }
 
   if (now - lastFlush >= 20) {

@@ -187,6 +187,7 @@
       defined(MARAUDER_DEV_BOARD_PRO) || defined(XIAO_ESP32_S3) || \
       defined(XIAO_ESP32_C5) || defined(MARAUDER_REV_FEATHER) || \
       defined(MARAUDER_CYD_MICRO) || defined(MARAUDER_CYD_2USB) || \
+      defined(MARAUDER_HELTEC_BLE) || \
       defined(MARAUDER_CYD_GUITION) || defined(MARAUDER_CYD_3_5_INCH) || \
       defined(MARAUDER_C5) || defined(MARAUDER_T_DONGLE_C5) || \
       defined(MARAUDER_CARDPUTER) || defined(MARAUDER_CARDPUTER_ADV) || \

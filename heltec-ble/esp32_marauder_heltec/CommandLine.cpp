@@ -815,7 +815,7 @@ void CommandLine::runCommand(String input) {
     int da_sw = this->argSearch(&cmd_args, "disable"); // disable setting
 
     if (re_sw != -1) {
-      settings_obj.createDefaultSettings(SPIFFS);
+      settings_obj.createDefaultSettings(MARAUDER_SETTINGS_FS);
       return;
     }
 

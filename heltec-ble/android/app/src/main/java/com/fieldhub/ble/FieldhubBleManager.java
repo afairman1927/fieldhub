@@ -467,15 +467,19 @@ public final class FieldhubBleManager {
 
     private static boolean isNetworkScanCommand(String verb) {
         return "scanall".equals(verb)
-                || "scanap".equals(verb)
-                || "scansta".equals(verb)
                 || "sniffbeacon".equals(verb)
                 || "sniffprobe".equals(verb)
                 || "remoteid".equals(verb)
                 || "packetcount".equals(verb)
                 || "recon".equals(verb)
                 || "sniffpinescan".equals(verb)
-                || "sniffmultissid".equals(verb);
+                || "sniffmultissid".equals(verb)
+                || "mactrack".equals(verb)
+                || "csimotion".equals(verb)
+                || "foxhunt".equals(verb)
+                || "pingscan".equals(verb)
+                || "arpscan".equals(verb)
+                || "portscan".equals(verb);
     }
 
     private void snapshotRemoteFiles() {
