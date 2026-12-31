@@ -1,0 +1,203 @@
+name: Build & Publish FIELDHUB Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.4.0-beta.1)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-firmware:
+    name: Build Heltec V4.3 R2 Firmware
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Python pyserial
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-serial
+          python3 -m pip install --break-system-packages pyserial || true
+
+      - name: Install arduino-cli
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR="$HOME/.local/bin" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install ESP32 2.0.9 core and Arduino libraries
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@2.0.9
+          arduino-cli lib install "U8g2"
+          arduino-cli lib install "RadioLib@7.1.2"
+          arduino-cli lib install "MsgPack@0.4.2"
+          arduino-cli lib install "ArxContainer"
+          arduino-cli lib install "ArxTypeTraits"
+          arduino-cli lib install "DebugLog"
+          mkdir -p "$HOME/Arduino/libraries"
+          git clone --depth 1 https://github.com/attermann/Crypto.git "$HOME/Arduino/libraries/Crypto"
+
+      - name: Compile & merge Heltec V4.3 R2 firmware
+        run: |
+          chmod +x heltec-ble/build_firmware.sh
+          ./heltec-ble/build_firmware.sh
+          ls -lh heltec-ble/build/FIELDHUB_Heltec_merged_0x0.bin
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: heltec-firmware
+          path: heltec-ble/build/FIELDHUB_Heltec_merged_0x0.bin
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android Companion APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Decode optional Android release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/fieldhub-release.jks
+            echo "ANDROID_KEYSTORE_PATH=/tmp/fieldhub-release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          fi
+          cd heltec-ble/android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --console=plain
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/FIELDHUB-${{ steps.meta.outputs.tag }}-android.apk"
+          ls -lh "dist/FIELDHUB-${{ steps.meta.outputs.tag }}-android.apk"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: heltec-ble/android/dist/FIELDHUB-*.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-firmware, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum FIELDHUB_Heltec_merged_0x0.bin FIELDHUB-*.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+
+          PRERELEASE_FLAG=""
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+
+          APK_FILE="$(basename release-assets/FIELDHUB-*.apk)"
+          export TAG APK_FILE REPO="${{ github.repository }}"
+
+          cat <<'EOF' > /tmp/release_notes_template.md
+          ## FIELDHUB Marauder — __TAG__
+
+          Standalone **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM, 915 MHz US band) firmware and **Android BLE Companion App**.
+
+          ### Highlights
+          - Full CYD Marauder feature parity: Wi-Fi scanning/sniffing, Flock/AirTag/Flipper/Meta/Skimmer detection (`sniffbt -t flock` + OLED PRG menu), CSI Motion (`csimotion`), Foxhunt (`foxhunt`), RemoteID (`remoteid`), Recon Mission (`recon`), and target list tools
+          - **Phone-GPS WiGLE 1.4 Wardriving** & **Phone-Local Scan Logging** (no external Heltec GPS module needed; Heltec flash stays clean during routine scans while temporary high-bandwidth PCAP captures auto-pull with CRC32 and wipe on `STOP`)
+          - **Reticulum 915 MHz US Band LoRa** (`microReticulum` + `RadioLib`) with peer discovery, messaging receipts, and radio settings
+          - Complete CLI syntax reference: [MARAUDER_MANUAL.md](https://github.com/__REPO__/blob/__TAG__/heltec-ble/MARAUDER_MANUAL.md)
+
+          ### Quick Flash & Install
+          1. **Flash Heltec V4.3 R2** at offset `0x0`:
+             ```powershell
+             esptool --chip esp32s3 --baud 921600 write_flash 0x0 FIELDHUB_Heltec_merged_0x0.bin
+             ```
+          2. **Install Android APK**: Download `__APK__` directly on Android 12+ (API 31+) and grant Nearby Devices + Fine Location permissions.
+          3. **RF Hardware Safety**: Attach a **915 MHz LoRa antenna** before turning LoRa TX on from the **LoRa RNS** tab (LoRa ships **OFF** by default).
+
+          ### SHA-256 Checksums
+          ```text
+          __SUMS__
+          ```
+          EOF
+
+          python3 - <<'PY'
+          import os, pathlib
+          tpl = pathlib.Path("/tmp/release_notes_template.md").read_text()
+          sums = pathlib.Path("release-assets/SHA256SUMS.txt").read_text().strip()
+          out = (tpl
+              .replace("__TAG__", os.environ["TAG"])
+              .replace("__REPO__", os.environ["REPO"])
+              .replace("__APK__", os.environ["APK_FILE"])
+              .replace("__SUMS__", sums))
+          pathlib.Path("/tmp/release_notes.md").write_text(out)
+          PY
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --notes-file /tmp/release_notes.md
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "FIELDHUB Marauder ${TAG}" \
+              --notes-file /tmp/release_notes.md \
+              $PRERELEASE_FLAG
+          fi

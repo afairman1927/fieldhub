@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="fh_bg">#0D1117</color>
+    <color name="fh_surface">#161B22</color>
+    <color name="fh_surface_alt">#21262D</color>
+    <color name="fh_border">#30363D</color>
+    <color name="fh_text">#E6EDF3</color>
+    <color name="fh_text_muted">#8B949E</color>
+    <color name="fh_primary">#3B82F6</color>
+    <color name="fh_primary_dark">#1D4ED8</color>
+    <color name="fh_green">#10B981</color>
+    <color name="fh_amber">#F59E0B</color>
+    <color name="fh_red">#DC2626</color>
+    <color name="fh_terminal_bg">#070A0E</color>
+</resources>

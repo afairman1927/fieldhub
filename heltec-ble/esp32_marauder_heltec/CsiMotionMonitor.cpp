@@ -2,6 +2,11 @@
 
 #if defined(HAS_CSI_MOTION)
 
+#ifdef MARAUDER_HELTEC_BLE
+  #include "cli_io.h"
+  #define Serial cliIO
+#endif
+
 #include <string.h>
 #include <new>
 #include "MemoryGuard.h"

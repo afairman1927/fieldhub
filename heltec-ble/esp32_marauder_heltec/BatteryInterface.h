@@ -67,6 +67,7 @@ class BatteryInterface {
     void RunSetup();
     void main(uint32_t currentTime);
     int8_t getBatteryLevel();
+    int getBatteryMillivolts();
     #ifdef HAS_AXP2101_GAUGE
       bool detectAxp2101Gauge();
       int axp2101Read(uint8_t reg);

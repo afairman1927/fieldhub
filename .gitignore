@@ -2,5 +2,14 @@
 *.elf
 *.pcap
 *.log
+*.apk
+*.aab
+*.keystore
+*.jks
+keystore.properties
 build/
+.gradle/
+.idea/
+local.properties
 __pycache__/
+

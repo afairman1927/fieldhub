@@ -1,196 +1,146 @@
-# FIELDHUB
+<p align="center">
+  <img src="assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
+</p>
 
-A two-board portable field assessment and communications platform.
+# FIELDHUB Marauder (`FHM v0.4.0`)
 
-The CYD does the radio capture, GPS and SD storage. The Heltec does the talking: a web console you open
-from a PC or phone, an OLED status screen, and Reticulum messaging over Wi-Fi or LoRa.
+A **single-board, headless ESP32 Marauder field operations, RF auditing, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), paired **automatically over BLE** to its companion Android application.
 
-Use it only on networks and devices you own or have permission to assess.
+No second board, no inter-board UART wiring, and no external GPS module required. Power on the Heltec, open the app on your Android phone, and it discovers and links to **`FIELDHUB`** automatically over Bluetooth Low Energy.
 
-## Status
+> **Authorized Use Only:** Use RF monitoring, network discovery, and lab assessment tools strictly on networks, spectrum, and devices you own or have explicit permission to assess.
+>
+> **RF Hardware Safety:** Always attach a **915 MHz LoRa antenna** before enabling LoRa TX. The LoRa radio ships **OFF by default** in NVS, and SX1262 drive power is capped at `+10 dBm` because the onboard KCT8103L PA adds gain on top.
 
-Firmware compiles. **ALWAYS test your hardware connections** Reticulum messaging was tested on a computer between the ESP32 library and Python Reticulum 1.6.2. BLE, target filtering and event/health registries are not built. Further exploration and development in regards to Reticulum is needed, as well as any other comparable LoRa client.
+---
 
-## Contents
+## What It Is
 
-| Folder | What it is |
+FIELDHUB Marauder (`FHM`) combines a custom **ESP32 Marauder** firmware tailored for the Heltec V4.3 R2 with expanded field-operations capabilities inspired by modern portable RF/security suites (Flock/tracker detection, Bruce/field-tool workflows, CSI motion sensing, drone RemoteID, and off-grid LoRa comms):
+
+- **Single-Board Headless Heltec V4.3 R2**: Runs the full Wi-Fi + Bluetooth Marauder engine, 5-line SSD1306 OLED status dashboard, single-button PRG menu, battery voltage telemetry, white activity LED, and 915 MHz US band Reticulum LoRa on one ESP32-S3R2 (`16 MB` flash, `2 MB` QSPI PSRAM).
+- **Automatic Phone BLE Pairing**: Open the Android app and it scans for the `FIELDHUB` GATT service UUID and connects automatically — no Android Bluetooth Settings pairing dance required.
+- **Phone-GPS WiGLE 1.4 Wardriving**: Uses your Android phone's built-in 1 Hz GPS (with a foreground location service so it keeps logging with the screen off) paired with Heltec `sniffbeacon` to write clean, best-RSSI deduplicated WiGLE 1.4 `.csv` files directly to your phone and `Downloads/FIELDHUB/`.
+- **Phone-Local Scan Logging + RAM-Buffered Packet Captures**: Routine Wi-Fi scans and wardrives stay 100% on your phone (`SavePCAP` disabled on Heltec). High-bandwidth packet captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) use Heltec's RAM double-buffer temporarily, then automatically pull to the phone over BLE with CRC32 verification and clear the temporary Heltec file on `STOP`.
+- **Surveillance, Tracker & Drone Detection**: Built-in passive detectors for **Flock Safety / ALPR cameras** (`sniffbt -t flock` + standalone OLED menu), **AirTag / FindMy**, **Flipper Zero**, **Meta glasses**, **iBeacons**, **BLE skimmers**, **FAA Drone RemoteID** (`remoteid`), **Wi-Fi Pineapples** (`sniffpinescan`), **Multi-SSID beacons**, and **MAC followers** (`mactrack`).
+- **RF Sensing & Field Tools**: **Wi-Fi CSI Motion Monitor** (`csimotion`), **Foxhunt RSSI direction-finding** (`foxhunt`), **Recon Mission** (`recon`), LAN discovery (`pingscan`, `arpscan`, `portscan`), 6 NVS-backed macros with `wait <ms>`, and Bluetooth auto-pause / auto-resume (`fh bt_timer` or `--dur <sec>`) with an 8 KB RAM console buffer so detections flush to the phone on reconnect.
+- **915 MHz US Band Reticulum LoRa**: `microReticulum` + `RadioLib` driving the Heltec's SX1262 + KCT8103L PA/LNA FEM (`902–928 MHz`, default `915.0 MHz`, BW `125 kHz`, SF `8`, CR `5`, `2 dBm`), plus optional Wi-Fi STA UDP bridging that automatically yields whenever Marauder scans Wi-Fi.
+
+---
+
+## Quick Start (Prebuilt Beta Release)
+
+Download the latest release assets from **[Releases (`v0.4.0-beta.1`)](https://github.com/afairman1927/fieldhub/releases/tag/v0.4.0-beta.1)**:
+
+1. **Flash the Heltec WiFi LoRa 32 V4.3 R2** at offset `0x0` (put board into flash/bootloader mode via USB-C):
+   ```powershell
+   esptool --chip esp32s3 --baud 921600 write_flash 0x0 FIELDHUB_Heltec_merged_0x0.bin
+   ```
+   *(Or flash directly from Chrome/Edge using [esptool-js](https://espressif.github.io/esptool-js/) at address `0x0`.)*
+2. **Install the Android Companion App**: Download `FIELDHUB-v0.4.0-beta.1-android.apk` (`2.2 MB`, Android 12+ / API 31+) directly on your phone and allow **Nearby Devices** (and **Fine Location** when using Phone-GPS Wardrive).
+3. **Power On & Auto-Link**: Reset the Heltec; confirm the OLED shows `BLE: ready`, open the **FIELDHUB** app, and watch the status badge turn **`BLE OK`** automatically.
+4. **Enable LoRa (Optional)**: Screw on a **915 MHz LoRa antenna first**, then open the **LoRa RNS** tab to enable the radio and save/reboot.
+
+---
+
+## Android Companion Application
+
+<p align="center">
+  <img src="assets/banner-android-app.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Android Application Banner" width="100%" />
+</p>
+
+Built as a native Android Studio Gradle project (`heltec-ble/android/`, `minSdk 31`, `targetSdk 35`, Java 17) with a persistent connection + **`STOP`** bar and 4 tabs:
+
+| Tab | What It Does |
 |---|---|
-| `cyd/` | ESP32-2432S028 firmware: ESP32 Marauder plus the FieldLink UART layer |
-| `heltec/` | Heltec WiFi LoRa 32 V4.3 R2 firmware: web console, OLED, Reticulum |
-| `heltec/libraries/` | Patched microReticulum and microStore |
-| `tools/rns_peer.py` | PC test peer for Reticulum |
+| **Console** | One-tap **Start Wardrive (Phone GPS)** banner, categorized **Wi-Fi**, **Flock/BT**, and **Lists** quick chips, interactive **Tools** launcher (Flock/Trackers, Foxhunt, CSI Motion, RemoteID, Recon, Channel/Lists/Geofence, LAN Discovery), BT auto-resume timer picker, 6 editable NVS macros, live monospace console, and raw CLI input |
+| **LoRa RNS** | 915 MHz Reticulum node status & tap-to-copy 32-hex node hash, Announce, tap-to-select peers, encrypted messaging with delivery receipts, and SX1262 + KCT8103L radio configuration |
+| **Captures** | **Phone-local file manager** for WiGLE 1.4 wardrive `.csv` files, timestamped network scan `.log` files, and auto-pulled `.pcap` files (View, Share, copy to `Downloads/FIELDHUB/`, Delete) plus Heltec temporary capture buffer status |
+| **GPS / System** | Live **Phone GPS** lock/satellites/coordinates/speed, Copy Coords, Open in Maps, Heltec hardware telemetry (battery % & mV, heap, PSRAM, uptime, RNS state), and optional Wi-Fi STA join/off for Reticulum UDP |
 
-## Hardware
+---
 
-- ESP32-2432S028 "CYD", dual-USB version, LCD and touch panel removed, with SD card
-- Heltec WiFi LoRa 32 V4.3 **R2** (ESP32-S3R2, 2 MB PSRAM), with LoRa antenna
-- NEO-6 type GPS module
-- For LoRa testing: a second radio (an RNode, or another Heltec running this firmware)
+## Hardware & On-Board Controls
 
-The exposed display connector pads on the CYD are **not used**. No soldering to them.
+### Required Hardware
+- **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM)
+- **915 MHz LoRa antenna** (required before enabling LoRa TX)
+- **Android 12+ phone** (API 31+) with Bluetooth LE
 
-## Wiring
+### Heltec V4.3 R2 Pin Map
 
-All 3.3 V logic. Connect grounds, but do not join the two boards' power rails.
+| Subsystem | Signal | ESP32-S3 GPIO | Notes |
+|---|---|---:|---|
+| **SX1262 LoRa** | NSS / SCK / MOSI / MISO | `8 / 9 / 10 / 11` | Dedicated SPI bus |
+| **SX1262 LoRa** | RST / BUSY / DIO1 | `12 / 13 / 14` | DIO2 auto RF switch (`PA_CPS`) |
+| **KCT8103L FEM** | `VFEM_Ctrl` / `PA_CSD` / `PA_CTX` | `7 / 2 / 5` | `PA_CTX`: HIGH = TX PA, LOW = RX LNA |
+| **SSD1306 OLED** | SDA / SCL / RST / `Vext` | `17 / 18 / 21 / 36` | `Vext` active LOW |
+| **Battery ADC** | `VBAT_ADC` / `ADC_Ctrl` | `1 / 37` | Switched 4.9x voltage divider |
+| **UI / Status** | PRG Button / White LED | `0 / 35` | PRG active LOW; LED toggled by `EnableLED` |
+| **Optional GNSS** | `RX / TX / EN / WAKE / RST / PPS` | `39 / 38 / 34 / 40 / 42 / 41` | Optional SH1.25-8P socket (not needed when using Phone GPS) |
 
-| Signal | CYD | Heltec |
+### Heltec PRG Button Controls
+
+| Action | Behavior |
+|---|---|
+| **Short press** | Next OLED menu item (`Status`, `scanall`, `sniffbeacon`, `sniffprobe`, `Flock Sniff`, `sniffbt`, `stopscan`, `RNS Announce`, `Macro 1`, `Macro 2`, `Restart`) |
+| **Hold 0.65 s – 5 s, release** | Execute highlighted menu item |
+| **Hold 5 s** | Emergency stop all scans/macros/downloads & immediately resume phone BLE |
+
+---
+
+## Reticulum 915 MHz LoRa
+
+The Heltec runs `microReticulum` with an RNode-compatible LoRa framing layer on the SX1262 + KCT8103L front-end (plus optional Wi-Fi UDP when Marauder Wi-Fi scanning is idle):
+
+| Parameter | Default | Allowed Range |
 |---|---|---|
-| Lane 1, CYD to Heltec | GPIO22 (TX) | GPIO47 (RX) |
-| Lane 1, Heltec to CYD | GPIO35 (RX) | GPIO48 (TX) |
-| Lane 2, CYD to Heltec | GPIO21 (TX), on P3 | GPIO41 (RX) |
-| Lane 2, Heltec to CYD | GPIO27 (RX) | GPIO42 (TX) |
-| Ground | GND | GND |
+| Radio Enabled | **OFF** | Toggle ON only with 915 MHz antenna attached |
+| Frequency | `915.0 MHz` | `902.0` – `928.0 MHz` (US ISM band) |
+| Bandwidth | `125 kHz` | `125`, `250`, `500 kHz` |
+| Spreading Factor | `8` | `7` – `12` |
+| Coding Rate | `5` (`4/5`) | `5` – `8` |
+| SX1262 Drive Power | `2 dBm` | `-9` to `+10 dBm` (KCT8103L PA adds gain on top) |
 
-| GPS | CYD |
+A Python test peer (`tools/rns_peer.py`) is included for testing against a PC over Wi-Fi UDP or an RNode (`python tools/rns_peer.py --lora COMx`). Both nodes must share identical LoRa parameters.
+
+---
+
+## Manuals & Repository Structure
+
+| Path | Description |
 |---|---|
-| TX | GPIO3 (P1) |
-| RX (optional) | GPIO1 (P1) |
+| [`heltec-ble/MARAUDER_MANUAL.md`](heltec-ble/MARAUDER_MANUAL.md) | **Complete CLI & Tool Reference Manual** — every Marauder command, flag, setting key, and `fh` BLE control command |
+| [`heltec-ble/README.md`](heltec-ble/README.md) | Detailed firmware architecture, 16 MB partition map, BLE GATT UUIDs, and build instructions |
+| `heltec-ble/esp32_marauder_heltec/` | Standalone Heltec V4.3 R2 ESP32-S3 firmware sketch & bundled libraries |
+| `heltec-ble/android/` | Android Studio Gradle project (`com.fieldhub.ble`) |
+| `heltec-ble/build_firmware.ps1` / `.sh` | One-command Windows & Linux/macOS firmware compile + `0x0` merge scripts |
+| `heltec/libraries/` | Patched `microReticulum` and `microStore` libraries used by the Heltec build |
+| `.github/workflows/release.yml` | Automated GitHub Actions workflow that builds firmware + release APK on `v*` tags |
+| `tools/rns_peer.py` | Python Reticulum test peer (Wi-Fi UDP / RNode LoRa) |
+| `cyd/` & `heltec/` | *Archived* original two-board CYD + Heltec FieldLink prototype (retained for reference) |
 
-Heltec GPIO38 and GPIO39 are reserved for a future RP2040 CAN bus add-on.
+---
 
-**Coming from an earlier build?** Remove the old wiring first. GPIO22 and GPIO27 used to carry GPS.
+## Building from Source
 
-## How it works
+- **Heltec Firmware** (`arduino-cli`, `esp32:esp32@2.0.9`, custom 16 MB partition table):
+  - Windows: `.\heltec-ble\build_firmware.ps1`
+  - Linux / macOS: `./heltec-ble/build_firmware.sh`
+  - Output: `heltec-ble/build/FIELDHUB_Heltec_merged_0x0.bin`
+- **Android Companion App**:
+  - Open `heltec-ble/android/` directly in **Android Studio**, or build from CLI:
+    ```powershell
+    cd heltec-ble\android
+    .\gradlew.bat assembleRelease
+    ```
+  - See [heltec-ble/README.md](heltec-ble/README.md) for prerequisite library list and signing keystore instructions.
 
-**FieldLink** is the link between the boards: two UARTs at 460800 baud, running at the same time.
-
-- The CYD writes to SD first. The SD card is the send queue, so capture never waits on the link.
-- Files go across in 1 KB chunks with a CRC32 check, acknowledgement and retry.
-- The Heltec holds up to 8 files (about 1.2 MB total) in PSRAM. **They are lost on reboot.** The SD card keeps the originals.
-- Deleting a capture on the Heltec does not delete it from the SD card.
-- The CYD sends GPS and health status once a second.
-- Lost records and SD errors are logged to `/LOSS.LOG`; counters go to `/HEALTH.LOG` once a minute.
-
-## Flashing
-
-Compiled binaries are not stored in this repo. Use the merged images from your build, at offset `0x0`:
-
-| Board | Image | Chip |
-|---|---|---|
-| CYD | `FIELDHUB_CYD_merged_0x0.bin` | `esp32` |
-| Heltec | `FIELDHUB_Heltec_merged_0x0.bin` | `esp32s3` |
-
-```
-esptool --chip esp32s3 write_flash 0x0 FIELDHUB_Heltec_merged_0x0.bin
-esptool --chip esp32   write_flash 0x0 FIELDHUB_CYD_merged_0x0.bin
-```
-
-Unplug the GPS from P1 while flashing the CYD. Flashing a merged image resets saved settings.
-
-## First test, in order
-
-1. Flash both boards with nothing wired between them. Each should boot.
-2. Power off. Wire ground and both lanes. Power both.
-3. The Heltec OLED should show `L1:up L2:up`.
-4. Join Wi-Fi `HELTEC-CONTROL` (password `heltec1234`) and open `http://192.168.4.1`.
-5. Connect the GPS and confirm a fix outdoors.
-6. Start a passive capture, then download the file from the web page.
-
-## Web console
-
-Works in any browser on PC or Android. On Android, stay connected if it warns about no internet, and turn
-mobile data off if the page will not load.
-
-- Live CYD console, quick command buttons and a command line
-- CYD, GPS, lane, memory and capture status
-- Capture download and delete
-- Six macros, one command per line, with `wait <ms>` to pause
-- Reticulum peers, messages, announce and radio settings
-- Optional home Wi-Fi: then reach it at `http://fieldhub.local` (login `fieldhub`, same password as the AP)
-
-Only these Marauder commands are accepted from the web:
-`scanall sniffbeacon sniffprobe sniffraw sniffdeauth sniffbt remoteid wardrive packetcount gpstracker
-stopscan channel list info help gps gpsdata nmea gpspoi ls led brightness reboot`
-
-## Heltec button
-
-| Press | Action |
-|---|---|
-| Short | Next menu item |
-| Hold 0.65 to 5 s, then release | Select (run macro or restart) |
-| Hold 5 s | Stop scan |
-
-## Reticulum
-
-**Test over Wi-Fi first** (no extra radio needed):
-
-1. Join the PC to `HELTEC-CONTROL`.
-2. `pip install rns`
-3. `python tools/rns_peer.py`, and allow Python through the firewall.
-4. Press **Announce** in the web console. Each side should list the other.
-5. PC: `s 1 hello`. Web console: tap `PC-peer`, type, **Send**. Status should reach `delivered`.
-
-**Then LoRa.** Attach the antenna **before** enabling the radio; transmitting without one can damage it.
-The radio is off by default. Turn it on under **Radio settings**.
-
-| Setting | Default | Allowed |
-|---|---|---|
-| Frequency | 915 MHz | 902 to 928 |
-| Bandwidth | 125 kHz | 125, 250, 500 |
-| Spreading factor | 8 | 7 to 12 |
-| Coding rate | 5 | 5 to 8 |
-| SX1262 power | 2 dBm | -9 to 10 (the front end adds gain) |
-
-Both ends need identical settings. With an RNode on the PC: `python tools/rns_peer.py --lora COM7`.
-You are responsible for operating within your local radio rules.
-
-**Compatibility limits**
-
-- Python Reticulum 1.6 expects announce "stamps" that the ESP32 library does not produce. `rns_peer.py`
-  turns that requirement off. Stock Reticulum apps will likely ignore the Heltec.
-- No LXMF, so Sideband and NomadNet cannot chat with it.
-- Messages are kept in memory only (last 12).
-
-**Library patches** (in `heltec/libraries/`)
-
-1. The known-peers store is now created when relaying is off. Without this the node heard peers but could not message them.
-2. LittleFS paths get a leading `/`, which the ESP32 filesystem requires.
-
-## Building from source
-
-**CYD:** ESP32 Dev Module, esp32 core 2.0.10, partition "Minimal SPIFFS", using the Marauder nightly libraries.
-
-**Heltec:** esp32 core 2.0.9, ESP32S3 Dev Module, USB CDC On Boot enabled, 16 MB flash, QSPI PSRAM,
-partition "8M with spiffs".
-
-- Libraries: the two in `heltec/libraries/`, plus RadioLib 7.1.2, ArduinoJson 7.4.2, MsgPack 0.4.2,
-  ArxContainer, ArxTypeTraits, DebugLog, attermann/Crypto and U8g2
-- Compiler flags: `-std=gnu++17 -DMSGPACK_USE_BOOST=OFF -DRNS_USE_FS -DUSTORE_USE_LITTLEFS`
-
-The flags mean the Arduino IDE will not build it with default settings; use `arduino-cli`.
-
-## Troubleshooting
-
-| Symptom | Check |
-|---|---|
-| `L1:--` or `L2:--` | Common ground, TX to RX crossover, both boards powered |
-| CYD "not responding" | Lane 1 wiring and that the CYD booted |
-| No GPS fix | Go outdoors; GPS TX goes to CYD GPIO3 |
-| PC never lists the Heltec | PC on `HELTEC-CONTROL`, firewall, press Announce |
-| No LoRa traffic | Radio on, antennas on, identical settings |
-
-The CYD has no USB serial console while running, because the lanes and GPS use both pin sets. Do not use
-Marauder's "set Evil Portal HTML from serial", as that port is now lane 1.
-
-## What's tested
-
-| Item | State |
-|---|---|
-| Both firmwares compile | Yes |
-| FieldLink protocol logic on a computer | Yes |
-| ESP32 Reticulum library with Python Reticulum 1.6.2, both directions with receipts | Yes, on a computer |
-| Anything on the physical boards | Not yet |
-
-## Not built yet
-
-BLE, live capture forwarding to PC or Android, target filtering, and event and health registries.
-
-## Before real use
-
-Change the default Wi-Fi password (`AP_PASSWORD`) in `heltec/FIELDHUB_Heltec/FIELDHUB_Heltec.ino`.
+---
 
 ## Credits
 
 - [ESP32 Marauder](https://github.com/justcallmekoko/ESP32Marauder) by justcallmekoko (see `cyd/LICENSE`)
 - [microReticulum](https://github.com/attermann/microReticulum) and [microStore](https://github.com/attermann/microStore) by attermann
 - [Reticulum](https://github.com/markqvist/Reticulum) by Mark Qvist
+- [RadioLib](https://github.com/jgromes/RadioLib), [U8g2](https://github.com/olikraus/u8g2), [NimBLE-Arduino](https://github.com/h2zero/NimBLE-Arduino), and [ArduinoJson](https://arduinojson.org/)

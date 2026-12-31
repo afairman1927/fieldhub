@@ -16,6 +16,10 @@
 #include "lang_var.h"
 #include <esp_ota_ops.h>
 #include <esp_idf_version.h>
+#ifdef MARAUDER_HELTEC_BLE
+  #include "fieldhub_heltec_ui.h"
+  #define Serial cliIO
+#endif
 
 #ifdef HAS_BT
 bool connectionPending = false;
@@ -2891,6 +2895,10 @@ bool WiFiScan::shutdownBLE() {
       this->bt_frames = 0;
     
       this->ble_initialized = false;
+
+      #ifdef MARAUDER_HELTEC_BLE
+        if (!operationInProgress) fieldhubBleResumeAfterBt();
+      #endif
     }
     else {
       return false;
@@ -3770,7 +3778,7 @@ void WiFiScan::RunLoadATList() {
     }
 
     // Prepare JSON
-    DynamicJsonDocument doc(10048);
+    JsonDocument doc;
     DeserializationError error = deserializeJson(doc, file);
     if (error) {
       Serial.println(error.c_str());
@@ -3824,13 +3832,13 @@ void WiFiScan::RunSaveATList(bool save_as) {
 
       this->startLog("Airtags");
 
-      DynamicJsonDocument jsonDocument(2048);
+      JsonDocument jsonDocument;
 
       JsonArray jsonArray = jsonDocument.to<JsonArray>();
       
       for (int i = 0; i < airtags->size(); i++) {
         const AirTag& at = airtags->get(i);
-        JsonObject jsonAt = jsonArray.createNestedObject();
+        JsonObject jsonAt = jsonArray.add<JsonObject>();
         jsonAt["mac"] = at.mac;
         jsonAt["payload"] = byteArrayToHexString(at.payload);
         jsonAt["payload_size"] = at.payloadSize;
@@ -3873,7 +3881,7 @@ void WiFiScan::RunLoadAPList() {
       return;
     }
 
-    DynamicJsonDocument doc(10048);
+    JsonDocument doc;
     DeserializationError error = deserializeJson(doc, file);
     if (error) {
       Serial.println(error.c_str());
@@ -3896,13 +3904,13 @@ void WiFiScan::RunLoadAPList() {
         break;
       AccessPoint ap;
 
-      ap.essid   = obj.containsKey("essid")   ? obj["essid"].as<String>()      : "";
-      ap.channel = obj.containsKey("channel") ? obj["channel"].as<uint8_t>()   : 1;
+      ap.essid   = !obj["essid"].isNull()   ? obj["essid"].as<String>()      : "";
+      ap.channel = !obj["channel"].isNull() ? obj["channel"].as<uint8_t>()   : 1;
       ap.selected = false;
 
-      if (obj.containsKey("bssid")) {
+      if (!obj["bssid"].isNull()) {
         //parseBSSID(obj["bssid"], ap.bssid);
-        convertMacStringToUint8(obj["bssid"], ap.bssid);
+        convertMacStringToUint8(obj["bssid"].as<String>(), ap.bssid);
       } else {
         memset(ap.bssid, 0, 6); // Zero BSSID if missing
       }
@@ -3916,7 +3924,7 @@ void WiFiScan::RunLoadAPList() {
       for (JsonVariant station_mac : ap_stations) {
         Station sta;
           Serial.printf("  -> %s\n", station_mac.as<const char*>());
-          convertMacStringToUint8(station_mac, sta.mac);
+          convertMacStringToUint8(station_mac.as<String>(), sta.mac);
           sta.selected = false;
           sta.packets = 0;
           sta.ap = ap_index;
@@ -3929,11 +3937,11 @@ void WiFiScan::RunLoadAPList() {
           }
       }
 
-      ap.rssi     = obj.containsKey("rssi")   ? obj["rssi"].as<int>()          : -127;
-      ap.packets  = obj.containsKey("packet") ? obj["packet"].as<uint32_t>()   : 0;
-      ap.sec      = obj.containsKey("sec")    ? obj["sec"].as<uint8_t>()       : 0;
-      ap.wps      = obj.containsKey("wps")    ? obj["wps"].as<bool>()          : false;
-      ap.man      = obj.containsKey("man")    ? obj["man"].as<String>()        : "Unknown";
+      ap.rssi     = !obj["rssi"].isNull()   ? obj["rssi"].as<int>()          : -127;
+      ap.packets  = !obj["packet"].isNull() ? obj["packet"].as<uint32_t>()   : 0;
+      ap.sec      = !obj["sec"].isNull()    ? obj["sec"].as<uint8_t>()       : 0;
+      ap.wps      = !obj["wps"].isNull()    ? obj["wps"].as<bool>()          : false;
+      ap.man      = !obj["man"].isNull()    ? obj["man"].as<String>()        : "Unknown";
       ap.has_msg_1 = false;
       ap.has_msg_2 = false;
       ap.has_msg_3 = false;
@@ -3968,13 +3976,13 @@ void WiFiScan::RunSaveAPList(bool save_as) {
 
       this->startLog("APs");
 
-      DynamicJsonDocument jsonDocument(2048);
+      JsonDocument jsonDocument;
 
       JsonArray jsonArray = jsonDocument.to<JsonArray>();
       
       for (int i = 0; i < access_points->size(); i++) {
         const AccessPoint& ap = access_points->get(i);
-        JsonObject jsonAp = jsonArray.createNestedObject();
+        JsonObject jsonAp = jsonArray.add<JsonObject>();
         jsonAp["essid"] = ap.essid;
         jsonAp["channel"] = ap.channel;
 
@@ -5138,6 +5146,9 @@ void WiFiScan::releaseNimbleClient() {
 }
 
 void WiFiScan::createNimbleClient() {
+  #ifdef MARAUDER_HELTEC_BLE
+    fieldhubBleSuspendForBt("tracker-client");
+  #endif
   NimBLEDevice::init("Tracker-Client");
 
   /*
@@ -5608,6 +5619,9 @@ bool WiFiScan::backendFindMySound(NimBLEAddress& address, bool gui) {
 
   this->releaseNimbleClient();
   NimBLEDevice::deinit(true);
+  #ifdef MARAUDER_HELTEC_BLE
+    if (!operationInProgress) fieldhubBleResumeAfterBt();
+  #endif
 
   return send_success;
 }
@@ -5671,6 +5685,9 @@ void WiFiScan::executeFindMyLive(uint32_t current_time) {
 }
 
 void WiFiScan::initializeFindMyScan() {
+  #ifdef MARAUDER_HELTEC_BLE
+    fieldhubBleSuspendForBt("findmy-scan");
+  #endif
   NimBLEDevice::init("");
   pBLEScan = NimBLEDevice::getScan();
 
@@ -6734,6 +6751,9 @@ void WiFiScan::RunFindMyLive(uint8_t scan_mode, uint16_t color) {
 
 void WiFiScan::RunSourApple(uint8_t scan_mode, uint16_t color) {
   #ifdef HAS_BT
+    #ifdef MARAUDER_HELTEC_BLE
+      fieldhubBleSuspendForBt("bt-op");
+    #endif
     NimBLEDevice::init("");
 
     #ifdef HAS_NIMBLE_2
@@ -6799,6 +6819,9 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
       display_obj.print_delay_2 = 20;
     #endif
 
+    #ifdef MARAUDER_HELTEC_BLE
+      fieldhubBleSuspendForBt("bt-scan");
+    #endif
     if ((scan_mode == BT_SCAN_FLOCK) ||
         (scan_mode == WIFI_SCAN_WAR_DRIVE) ||
         (scan_mode == WIFI_SCAN_DETECT_FOLLOW) ||
@@ -6964,6 +6987,9 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
 
 void WiFiScan::setupRemoteIdBle() {
   #ifdef HAS_BT
+    #ifdef MARAUDER_HELTEC_BLE
+      fieldhubBleSuspendForBt("remoteid-ble");
+    #endif
     NimBLEDevice::setScanFilterMode(CONFIG_BTDM_SCAN_DUPL_TYPE_DEVICE);
     NimBLEDevice::setScanDuplicateCacheSize(0);
     NimBLEDevice::init("");
@@ -7620,18 +7646,18 @@ void WiFiScan::processPwnagotchiBeacon(const uint8_t* frame, int length) {
   if (jsonCapacity > ESP.getFreeHeap())
     return;
 
-  StaticJsonDocument<2048> doc;
+  JsonDocument doc;
   DeserializationError error = deserializeJson(doc, jsonString);
 
   if (error)
     return;
 
-  if (doc.containsKey("name") && doc.containsKey("pwnd_tot")) {
-    const char* name = doc["name"];
-    const char* ver = doc["version"];
-    int pwnd_tot = doc["pwnd_tot"];
-    bool deauth = doc["policy"]["deauth"];
-    int uptime = doc["uptime"];
+  if (!doc["name"].isNull() && !doc["pwnd_tot"].isNull()) {
+    const char* name = doc["name"] | "";
+    const char* ver = doc["version"] | "";
+    int pwnd_tot = doc["pwnd_tot"] | 0;
+    bool deauth = doc["policy"]["deauth"] | false;
+    int uptime = doc["uptime"] | 0;
 
     Serial.print(F("Name: "));
     Serial.println(name);
@@ -12938,3 +12964,6 @@ void WiFiScan::main(uint32_t currentTime)
 }
 
 #include "WiFiScanRemoteId.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #undef Serial
+#endif

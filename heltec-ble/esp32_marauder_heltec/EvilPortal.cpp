@@ -1,4 +1,8 @@
 #include "EvilPortal.h"
+#ifdef MARAUDER_HELTEC_BLE
+  #include "cli_io.h"
+  #define Serial cliIO
+#endif
 
 char apName[MAX_AP_NAME_SIZE] = "PORTAL";
 
