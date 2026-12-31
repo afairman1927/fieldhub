@@ -4,7 +4,7 @@
 
 # FIELDHUB Marauder (FHM v0.4.0) — Heltec WiFi LoRa 32 V4.3 R2 + Android BLE Companion
 
-A single-board, headless FIELDHUB build that ports the full **CYD ESP32 Marauder** feature set directly onto the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM) with **915 MHz US band Reticulum LoRa**, **onboard SH1.25-8P GNSS**, **internal 7.875 MB LittleFS capture storage**, and a full **Android Studio (Gradle)** BLE companion app.
+A **single-board, headless custom ESP32 Marauder build** for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM) with **915 MHz US band Reticulum LoRa**, **Phone-GPS WiGLE 1.4 wardriving**, **phone-local scan logging**, and an **auto-pairing Android Studio (Gradle)** BLE companion app.
 
 > **Use only on networks, spectrum, and devices you own or have explicit permission to assess.**
 >
@@ -12,7 +12,7 @@ A single-board, headless FIELDHUB build that ports the full **CYD ESP32 Marauder
 
 ---
 
-## Feature Parity with CYD + Standalone Upgrades
+## Features
 
 > **Full CLI & Tool Syntax Manual:** See [MARAUDER_MANUAL.md](MARAUDER_MANUAL.md) for complete command definitions, flags, and syntax for every Marauder and `fh` control function.
 

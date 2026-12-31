@@ -40,7 +40,7 @@ Complete syntax reference and function guide for the ESP32 Marauder CLI and FIEL
 | `ls` | `ls [directory]` | Lists files stored in LittleFS (default `/`). |
 | `sdstream` | `sdstream <file>` | Streams a LittleFS file over the console as framed Base64 (used by serial host tools; Android app uses binary `fh dl`). |
 | `protocolinfo` | `protocolinfo [--machine <tx-id>]` | Prints Marauder protocol metadata (human-readable or machine-framed). |
-| `backupspiffs` | `backupspiffs [--machine <tx-id>]` | Copies SPIFFS/settings state to `/spiffs` backup path (legacy CYD SD helper). |
+| `backupspiffs` | `backupspiffs [--machine <tx-id>]` | Copies SPIFFS/settings state to `/spiffs` backup path (legacy SD helper). |
 | `backupstatus` | `backupstatus [--machine <tx-id>]` | Reports status of `/spiffs` backup files. |
 | `restorespiffs` | `restorespiffs [--machine <tx-id>]` | Restores settings from `/spiffs` backup. |
 | `update` | `update -s` | Flashes an OTA firmware binary (`update.bin`) from storage (LittleFS/SD). |
