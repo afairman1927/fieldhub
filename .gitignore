@@ -5,6 +5,8 @@
 *.apk
 *.aab
 *.keystore
+*.jks
+keystore.properties
 build/
 .gradle/
 .idea/

@@ -2,6 +2,16 @@ plugins {
     id 'com.android.application'
 }
 
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+def envStoreFile = System.getenv("ANDROID_KEYSTORE_PATH")
+def hasReleaseKeystore = (envStoreFile != null && !envStoreFile.isEmpty() && file(envStoreFile).exists()) ||
+        (keystoreProps.getProperty("storeFile") != null && rootProject.file(keystoreProps.getProperty("storeFile")).exists())
+
 android {
     namespace 'com.fieldhub.ble'
     compileSdk 35
@@ -11,13 +21,33 @@ android {
         minSdk 31
         targetSdk 35
         versionCode 4
-        versionName "0.4.0"
+        versionName "0.4.0-beta.1"
+    }
+
+    signingConfigs {
+        release {
+            if (envStoreFile != null && !envStoreFile.isEmpty() && file(envStoreFile).exists()) {
+                storeFile file(envStoreFile)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            } else if (keystoreProps.getProperty("storeFile") != null) {
+                storeFile rootProject.file(keystoreProps.getProperty("storeFile"))
+                storePassword keystoreProps.getProperty("storePassword")
+                keyAlias keystoreProps.getProperty("keyAlias")
+                keyPassword keystoreProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Use persistent release keystore when provided (local keystore.properties or CI secrets);
+            // otherwise sign with debug key so beta APKs remain directly installable on Android.
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
     }
 
