@@ -1,4 +1,8 @@
-# FIELDHUB Standalone — Heltec WiFi LoRa 32 V4.3 R2 + Android BLE Companion
+<p align="center">
+  <img src="../assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
+</p>
+
+# FIELDHUB Marauder (FHM v0.4.0) — Heltec WiFi LoRa 32 V4.3 R2 + Android BLE Companion
 
 A single-board, headless FIELDHUB build that ports the full **CYD ESP32 Marauder** feature set directly onto the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM) with **915 MHz US band Reticulum LoRa**, **onboard SH1.25-8P GNSS**, **internal 7.875 MB LittleFS capture storage**, and a full **Android Studio (Gradle)** BLE companion app.
 
@@ -119,6 +123,10 @@ esptool --chip esp32s3 --baud 921600 write_flash 0x0 heltec-ble/build/FIELDHUB_H
 ---
 
 ## Building the Android Companion App (`heltec-ble/android/`)
+
+<p align="center">
+  <img src="../assets/banner-android-app.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Android Application Banner" width="100%" />
+</p>
 
 `heltec-ble/android/` is a standard **Android Studio Gradle project** (`minSdk 31`, `targetSdk 35`, Java 17, Material Components).
 

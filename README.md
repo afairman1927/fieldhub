@@ -1,21 +1,26 @@
-# FIELDHUB
+<p align="center">
+  <img src="assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
+</p>
 
-A two-board portable field assessment and communications platform.
+# FIELDHUB Marauder (FHM v0.4.0)
 
-The CYD does the radio capture, GPS and SD storage. The Heltec does the talking: a web console you open
-from a PC or phone, an OLED status screen, and Reticulum messaging over Wi-Fi or LoRa.
+Portable field operations, wireless auditing, and Reticulum 915 MHz LoRa communications platform — featuring the standalone **Heltec WiFi LoRa 32 V4.3 R2** build with an **Android BLE Companion App** (`heltec-ble/`), alongside the original two-board CYD + Heltec architecture (`cyd/`, `heltec/`).
 
 Use it only on networks and devices you own or have permission to assess.
 
 ## Status
 
-Firmware compiles. **ALWAYS test your hardware connections** Reticulum messaging was tested on a computer between the ESP32 library and Python Reticulum 1.6.2. BLE, target filtering and event/health registries are not built. Further exploration and development in regards to Reticulum is needed, as well as any other comparable LoRa client.
+Standalone Heltec V4.3 R2 firmware (`heltec-ble/esp32_marauder_heltec/`) and Android Studio companion app (`heltec-ble/android/`, `FHM v0.4.0`) compile cleanly with full CYD feature parity, Phone-GPS WiGLE 1.4 wardriving, phone-local logging, Flock/tracker detection, CSI Motion, and 915 MHz US band Reticulum LoRa. **ALWAYS test your hardware connections** and attach a **915 MHz LoRa antenna** before enabling LoRa TX.
+
+<p align="center">
+  <img src="assets/banner-android-app.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Android Application Banner" width="100%" />
+</p>
 
 ## Contents
 
 | Folder | What it is |
 |---|---|
-| `heltec-ble/` | **Standalone Heltec WiFi LoRa 32 V4.3 R2** build: full Marauder Wi-Fi/BT engine, 915 MHz US Reticulum LoRa, onboard GNSS, 7.875 MB LittleFS captures, BLE bridge, and Android Studio companion app (see `heltec-ble/README.md`) |
+| `heltec-ble/` | **Standalone Heltec WiFi LoRa 32 V4.3 R2** build: full Marauder Wi-Fi/BT/Flock/CSI engine, 915 MHz US Reticulum LoRa, BLE bridge, and Android Studio companion app (see [heltec-ble/README.md](heltec-ble/README.md) and [MARAUDER_MANUAL.md](heltec-ble/MARAUDER_MANUAL.md)) |
 | `cyd/` | Legacy two-board CYD ESP32-2432S028 firmware: ESP32 Marauder plus the FieldLink UART layer |
 | `heltec/` | Legacy two-board Heltec WiFi LoRa 32 V4.3 R2 firmware: web console, OLED, Reticulum |
 | `heltec/libraries/` | Patched microReticulum and microStore (shared with `heltec-ble/`) |

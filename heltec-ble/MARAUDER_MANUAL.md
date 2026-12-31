@@ -1,4 +1,8 @@
-# FIELDHUB Marauder & Heltec CLI Reference Manual
+<p align="center">
+  <img src="../assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
+</p>
+
+# FIELDHUB Marauder (FHM v0.4.0) — CLI & Tool Reference Manual
 
 Complete syntax reference and function guide for the ESP32 Marauder CLI and FIELDHUB control commands compiled into the standalone **Heltec WiFi LoRa 32 V4.3 R2** (`MARAUDER_HELTEC_BLE`) firmware.
 
