@@ -161,8 +161,9 @@ jobs:
           Standalone **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM, 915 MHz US band) firmware and **Android BLE Companion App**.
 
           ### Highlights
-          - Full CYD Marauder feature parity: Wi-Fi scanning/sniffing, Flock/AirTag/Flipper/Meta/Skimmer detection (`sniffbt -t flock` + OLED PRG menu), CSI Motion (`csimotion`), Foxhunt (`foxhunt`), RemoteID (`remoteid`), Recon Mission (`recon`), and target list tools
-          - **Phone-GPS WiGLE 1.4 Wardriving** & **Phone-Local Scan Logging** (no external Heltec GPS module needed; Heltec flash stays clean during routine scans while temporary high-bandwidth PCAP captures auto-pull with CRC32 and wipe on `STOP`)
+          - **Custom Headless ESP32 Marauder Engine**: Full Wi-Fi scanning/sniffing, Flock/AirTag/Flipper/Meta/Skimmer detection (`sniffbt -t flock` + OLED PRG menu), CSI Motion (`csimotion`), Foxhunt (`foxhunt`), RemoteID (`remoteid`), Recon Mission (`recon`), and target list tools
+          - **Automatic Android BLE Pairing**: Open the app and it discovers and connects to `FIELDHUB` automatically with BT-scan pause/auto-resume
+          - **Phone-GPS WiGLE 1.4 Wardriving & Phone-Local Scan Logging**: No external GPS module needed; Heltec flash stays clean during routine scans while temporary high-bandwidth PCAP captures auto-pull with CRC32 and wipe on `STOP`
           - **Reticulum 915 MHz US Band LoRa** (`microReticulum` + `RadioLib`) with peer discovery, messaging receipts, and radio settings
           - Complete CLI syntax reference: [MARAUDER_MANUAL.md](https://github.com/__REPO__/blob/__TAG__/heltec-ble/MARAUDER_MANUAL.md)
 

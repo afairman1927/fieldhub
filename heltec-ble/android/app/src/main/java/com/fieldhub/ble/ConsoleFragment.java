@@ -213,7 +213,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
                 "LAN Discovery (Ping / ARP / Ports)"
         };
         new AlertDialog.Builder(requireContext())
-                .setTitle("CYD / Marauder Tools")
+                .setTitle("FIELDHUB Marauder Tools")
                 .setItems(items, (d, which) -> {
                     switch (which) {
                         case 0: showFlockTrackerDialog(); break;
