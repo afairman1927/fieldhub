@@ -1,15 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="fh_bg">#0D1117</color>
-    <color name="fh_surface">#161B22</color>
-    <color name="fh_surface_alt">#21262D</color>
-    <color name="fh_border">#30363D</color>
-    <color name="fh_text">#E6EDF3</color>
-    <color name="fh_text_muted">#8B949E</color>
-    <color name="fh_primary">#3B82F6</color>
-    <color name="fh_primary_dark">#1D4ED8</color>
-    <color name="fh_green">#10B981</color>
-    <color name="fh_amber">#F59E0B</color>
-    <color name="fh_red">#DC2626</color>
-    <color name="fh_terminal_bg">#070A0E</color>
+    <!-- Heltec SSD1306 Turquoise-Cyan OLED on Pure Black Matrix Theme -->
+    <color name="fh_bg">#000000</color>
+    <color name="fh_surface">#040D11</color>
+    <color name="fh_surface_alt">#081E27</color>
+    <color name="fh_border">#0F5E72</color>
+    <color name="fh_text">#9BF8FF</color>
+    <color name="fh_text_muted">#3C9AB0</color>
+    <color name="fh_primary">#00E5FF</color>
+    <color name="fh_primary_dark">#006D80</color>
+    <color name="fh_green">#00F5D4</color>
+    <color name="fh_amber">#FFB000</color>
+    <color name="fh_red">#FF2A3C</color>
+    <color name="fh_terminal_bg">#000507</color>
+    <color name="fh_oled_glow">#18FFFF</color>
+    <color name="fh_pcb_dark">#050F14</color>
+    <color name="fh_pcb_trace">#0B3948</color>
+    <color name="fh_pcb_gold">#D4A73C</color>
+    <color name="fh_on_cyan">#001015</color>
 </resources>

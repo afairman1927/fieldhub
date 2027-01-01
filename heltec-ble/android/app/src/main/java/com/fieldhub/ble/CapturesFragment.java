@@ -301,6 +301,12 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
                 btns.addView(btnInspect);
             }
 
+            if ("pcap".equals(lf.kind) || lf.name.toLowerCase(Locale.US).endsWith(".pcap")) {
+                MaterialButton btnPcap = smallActionBtn(ctx, "Inspect PCAP", R.color.fh_primary);
+                btnPcap.setOnClickListener(v -> PacketViewerDialog.show(requireContext(), new File(lf.path)));
+                btns.addView(btnPcap);
+            }
+
             if (!"pcap".equals(lf.kind) && !lf.name.toLowerCase(Locale.US).endsWith(".zip")) {
                 MaterialButton btnView = smallActionBtn(ctx, "View", R.color.fh_surface);
                 btnView.setOnClickListener(v -> showPreviewDialog(lf));
@@ -515,7 +521,7 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
     private LinearLayout card(Context ctx) {
         LinearLayout l = new LinearLayout(ctx);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface));
+        l.setBackgroundResource(R.drawable.bg_oled_panel);
         l.setPadding(dp(12), dp(10), dp(12), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -528,8 +534,8 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextSize(14);
-        tv.setTypeface(null, Typeface.BOLD);
-        tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        tv.setTypeface(OledFonts.profont(ctx), Typeface.BOLD);
+        tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_oled_glow));
         tv.setPadding(0, dp(2), 0, dp(6));
         return tv;
     }
@@ -538,6 +544,7 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextSize(13);
+        tv.setTypeface(OledFonts.profont(ctx));
         tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         tv.setPadding(0, dp(2), 0, dp(4));
         return tv;
@@ -547,8 +554,7 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         MaterialButton b = new MaterialButton(ctx);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextColor(0xFFFFFFFF);
-        b.setBackgroundTintList(ContextCompat.getColorStateList(ctx, bgColorRes));
+        OledFonts.styleOledButton(b, ctx, bgColorRes);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);

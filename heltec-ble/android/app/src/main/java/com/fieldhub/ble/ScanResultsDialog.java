@@ -308,8 +308,7 @@ public final class ScanResultsDialog {
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(10.5f);
-        b.setTextColor(0xFFFFFFFF);
-        b.setBackgroundTintList(ContextCompat.getColorStateList(ctx, bgColorRes));
+        OledFonts.styleOledButton(b, ctx, bgColorRes);
         b.setMinHeight(0);
         b.setMinWidth(0);
         b.setMinimumHeight(Math.round(28 * d));

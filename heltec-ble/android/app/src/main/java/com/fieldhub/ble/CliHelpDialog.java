@@ -66,12 +66,12 @@ public final class CliHelpDialog {
             {"LAN", "pingscan", "pingscan", "Ping-sweep the joined Wi-Fi subnet and populate IP list"},
             {"LAN", "arpscan", "arpscan", "ARP neighbor discovery on joined Wi-Fi subnet"},
             {"LAN", "portscan -a -t <ipIdx>", "portscan -a -t 0", "Audit common TCP ports on a specific LAN IP index"},
-            // CAN Bus (Header J3: Pin 4 TX, Pin 6 RX — dormant until started)
-            {"CAN", "fh can pinout", "fh can pinout", "Show CANH->Pin 4 (TX) / CANL->Pin 6 (RX) diagram on OLED"},
-            {"CAN", "fh can start <kbps>", "fh can start 500 listen", "Start safe Listen-Only CAN sniffer (125/250/500/1000 kbps)"},
-            {"CAN", "fh can obd [kbps]", "fh can obd 500", "Read-only SAE J1979 Mode 01 OBD-II telemetry (RPM/Speed/Coolant)"},
-            {"CAN", "fh can filter <hex|clear>", "fh can filter 7E8", "Focus CAN Bus output onto one arbitration ID"},
-            {"CAN", "fh can stop", "fh can stop", "Stop ESP32-S3 TWAI CAN driver cleanly"},
+            // CANBus (Header J3: Pin 4 TX, Pin 6 RX — dormant until started)
+            {"CANBus", "fh can pinout", "fh can pinout", "Show CANH->Pin 4 (TX) / CANL->Pin 6 (RX) diagram on OLED"},
+            {"CANBus", "fh can start <kbps>", "fh can start 500 listen", "Start safe Listen-Only CANBus sniffer (125/250/500/1000 kbps)"},
+            {"CANBus", "fh can obd [kbps]", "fh can obd 500", "Read-only SAE J1979 Mode 01 OBD-II telemetry (RPM/Speed/Coolant)"},
+            {"CANBus", "fh can filter <hex|clear>", "fh can filter 7E8", "Focus CANBus output onto one arbitration ID"},
+            {"CANBus", "fh can stop", "fh can stop", "Stop ESP32-S3 TWAI CANBus driver cleanly"},
             // Watchlist, OUI, LoRa & System
             {"System", "fh auth <4-digit-PIN>", "fh auth ", "Authenticate wireless BLE link with the 4-digit OLED Pairing PIN"},
             {"System", "fh oui <MAC|OUI>", "fh oui 60:60:1F", "Resolve MAC/OUI via Heltec custom DB + 46.5k offline IEEE OUI DB"},

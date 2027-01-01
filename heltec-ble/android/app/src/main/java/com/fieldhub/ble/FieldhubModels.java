@@ -28,7 +28,7 @@ public final class FieldhubModels {
 
     public static final class DeviceStatus {
         public String hw = "Heltec V4.3";
-        public String fw = "v3.0.1";
+        public String fw = "v3.1.1";
         public String ver = "";
         public int scanMode = 0;
         public String scan = "";
@@ -625,6 +625,7 @@ public final class FieldhubModels {
         public int dlc = 0;
         public String data = "";
         public long count = 0;
+        public int dtMs = 0;
     }
 
     public static final class CanState {
@@ -674,6 +675,7 @@ public final class FieldhubModels {
                     e.dlc = io.optInt("dlc", 0);
                     e.data = io.optString("data", "");
                     e.count = io.optLong("cnt", 0);
+                    e.dtMs = io.optInt("dt", 0);
                     c.ids.add(e);
                 }
             }

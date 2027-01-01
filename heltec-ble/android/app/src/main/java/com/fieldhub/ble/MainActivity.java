@@ -13,11 +13,9 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,10 +37,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * FIELDHUB v3.0.1 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
- * Hosts persistent status + STOP bar, flashing FLOCK/LPRD proximity alarm banner
- * (radar SFX + haptics + MUTE LED+SFX keeping OLED active), 4-digit OLED Pairing PIN unlock,
- * Live Heltec OLED Mirror Strip, zero-disconnect concurrent NimBLE scanning, and 5 tabs.
+ * FIELDHUB v3.1.1 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
+ * Hosts OLED turquoise-cyan on black Matrix UI in authentic ProFont, Flipper-Zero-style
+ * interactive Heltec V4.3 R2 board + live OLED widget, flashing FLOCK/LPRD proximity alarm
+ * banner, 4-digit OLED Pairing PIN unlock, concurrent NimBLE scanning, Multi-Session Regional
+ * Wardrive Atlas, built-in PCAP Packet Viewer, and Live CANBus Monitor.
  */
 public class MainActivity extends AppCompatActivity implements FieldhubBleManager.Listener {
 
@@ -50,9 +49,22 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private static final int REQ_LOC_WARDRIVE = 102;
     private static final int REQ_LOC_GPS_ONLY = 103;
 
+    // Mirror of Heltec firmware top-level OLED categories for instant offline & online sync
+    private static final String[] BOARD_CAT_IDS = {
+            "wardriver", "wifi", "bluetooth", "portals", "macs", "macros", "canbus", "lora", "system"
+    };
+    private static final String[] BOARD_CAT_LABELS = {
+            "WarDriver", "WiFi", "Bluetooth", "Portals", "MACs", "Macros", "CANBus", "LoRa RNS", "System"
+    };
+    private static final String[] BOARD_CAT_ICONS = {
+            "wardriver", "wifi", "bluetooth", "portal", "mac", "macro", "canbus", "lora", "system"
+    };
+    private static final int[] BOARD_CAT_TABS = { 0, 0, 0, 0, 0, 0, 0, 2, 4 };
+
     private FieldhubBleManager ble;
     private TextView tvConnBadge;
     private TextView tvSubStatus;
+    private MaterialButton btnBoardMode;
     private MaterialButton btnReconnect;
     private MaterialButton btnStopAll;
     private BottomNavigationView bottomNav;
@@ -64,13 +76,11 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private MaterialButton btnFlockMute;
     private FlockAlarmController flockAlarm;
 
-    // Live OLED Mirror Strip views
-    private View oledCardSlot;
-    private ImageView ivOledIcon;
-    private TextView tvOledItem;
+    // Flipper-style interactive Heltec V4.3 R2 Board + Live OLED views
+    private HeltecBoardView heltecBoardView;
     private TextView tvOledPath;
-    private TextView tvOledSub;
-    private String lastOledRenderKey = "";
+    private FieldhubModels.UiSyncState lastUiState = new FieldhubModels.UiSyncState();
+    private int localBoardCatIdx = 0;
     private boolean suppressNavSync = false;
 
     // 4-digit OLED Pairing PIN dialog state
@@ -104,6 +114,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         ble = FieldhubBleManager.get(this);
         tvConnBadge = findViewById(R.id.tv_conn_badge);
         tvSubStatus = findViewById(R.id.tv_sub_status);
+        btnBoardMode = findViewById(R.id.btn_board_mode);
         btnReconnect = findViewById(R.id.btn_reconnect);
         btnStopAll = findViewById(R.id.btn_stop_all);
 
@@ -123,22 +134,42 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
                     Toast.LENGTH_SHORT).show();
         });
 
-        oledCardSlot = findViewById(R.id.oled_card_slot);
-        ivOledIcon = findViewById(R.id.iv_oled_icon);
-        tvOledItem = findViewById(R.id.tv_oled_item);
+        heltecBoardView = findViewById(R.id.heltec_board_view);
         tvOledPath = findViewById(R.id.tv_oled_path);
-        tvOledSub = findViewById(R.id.tv_oled_sub);
 
-        findViewById(R.id.btn_oled_prev).setOnClickListener(v -> ble.sendUiStep(-1));
-        findViewById(R.id.btn_oled_ok).setOnClickListener(v -> ble.sendUiSelect());
-        findViewById(R.id.btn_oled_next).setOnClickListener(v -> ble.sendUiStep(1));
-        findViewById(R.id.btn_oled_back).setOnClickListener(v -> ble.sendUiBack());
+        heltecBoardView.setOnBoardActionListener(new HeltecBoardView.OnBoardActionListener() {
+            @Override
+            public void onStep(int dir) {
+                handleBoardStep(dir);
+            }
+
+            @Override
+            public void onSelect() {
+                handleBoardSelect();
+            }
+
+            @Override
+            public void onBack() {
+                handleBoardBack();
+            }
+        });
+
+        btnBoardMode.setOnClickListener(v -> {
+            boolean nextCompact = !heltecBoardView.isCompactMode();
+            heltecBoardView.setCompactMode(nextCompact);
+            btnBoardMode.setText(nextCompact ? "BOARD" : "SLIM");
+        });
+
+        findViewById(R.id.btn_oled_prev).setOnClickListener(v -> handleBoardStep(-1));
+        findViewById(R.id.btn_oled_ok).setOnClickListener(v -> handleBoardSelect());
+        findViewById(R.id.btn_oled_next).setOnClickListener(v -> handleBoardStep(1));
+        findViewById(R.id.btn_oled_back).setOnClickListener(v -> handleBoardBack());
 
         btnReconnect.setOnClickListener(v -> ensurePermsAndConnect(true));
         btnStopAll.setOnClickListener(v -> {
             if (flockAlarm != null) flockAlarm.clearNow();
             ble.stopAllScans();
-            Toast.makeText(this, "Stopped scan / CAN / logging", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Stopped scan / CANBus / logging", Toast.LENGTH_SHORT).show();
         });
 
         if (savedInstanceState == null) {
@@ -326,46 +357,114 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         }
     }
 
+    private void handleBoardStep(int dir) {
+        if (ble.isLinked() && ble.isSessionAuthed()) {
+            ble.sendUiStep(dir);
+            return;
+        }
+        // Offline / preview lockstep: swipe or step categories on the virtual Heltec OLED & APK
+        int n = BOARD_CAT_IDS.length;
+        localBoardCatIdx = (localBoardCatIdx + (dir >= 0 ? 1 : -1) + n) % n;
+        applyLocalBoardIndex(localBoardCatIdx, true);
+    }
+
+    private void handleBoardSelect() {
+        if (ble.isLinked() && ble.isSessionAuthed()) {
+            ble.sendUiSelect();
+            return;
+        }
+        applyLocalBoardIndex(localBoardCatIdx, true);
+    }
+
+    private void handleBoardBack() {
+        if (ble.isLinked() && ble.isSessionAuthed()) {
+            ble.sendUiBack();
+            return;
+        }
+        if (bottomNav != null && bottomNav.getSelectedItemId() != R.id.nav_console) {
+            bottomNav.setSelectedItemId(R.id.nav_console);
+        }
+    }
+
+    /** Called by ConsoleFragment when user taps a category pill so virtual Heltec OLED slides in lockstep. */
+    public void syncBoardFromLocalCategory(String catId) {
+        if (catId == null) return;
+        for (int i = 0; i < BOARD_CAT_IDS.length; i++) {
+            if (BOARD_CAT_IDS[i].equals(catId)) {
+                localBoardCatIdx = i;
+                applyLocalBoardIndex(i, false);
+                return;
+            }
+        }
+    }
+
+    private void applyLocalBoardIndex(int idx, boolean switchApkPage) {
+        if (idx < 0 || idx >= BOARD_CAT_IDS.length) return;
+        FieldhubModels.UiSyncState u = new FieldhubModels.UiSyncState();
+        u.cat = idx;
+        u.catCount = BOARD_CAT_IDS.length;
+        u.catId = BOARD_CAT_IDS[idx];
+        u.catLabel = BOARD_CAT_LABELS[idx];
+        u.item = BOARD_CAT_LABELS[idx];
+        u.icon = BOARD_CAT_ICONS[idx];
+        u.tab = BOARD_CAT_TABS[idx];
+        u.subLine = ble.isLinked() ? "Tap:Next  Hold:Open" : "Preview · Pair Heltec BLE";
+        lastUiState = u;
+        refreshBoardWidget();
+
+        if (switchApkPage) {
+            int targetNavId = R.id.nav_console;
+            if (u.tab == 2) targetNavId = R.id.nav_reticulum;
+            else if (u.tab == 4) targetNavId = R.id.nav_telemetry;
+            if (bottomNav != null && bottomNav.getSelectedItemId() != targetNavId) {
+                suppressNavSync = true;
+                bottomNav.setSelectedItemId(targetNavId);
+                suppressNavSync = false;
+            }
+            if (targetNavId == R.id.nav_console && consoleFragment != null) {
+                consoleFragment.selectCategoryFromBoard(u.catId);
+            }
+        }
+    }
+
+    private void refreshBoardWidget() {
+        if (heltecBoardView == null) return;
+        boolean linked = ble != null && ble.isLinked() && ble.isSessionAuthed();
+        boolean scanning = lastLogging.wardriveActive
+                || (lastDeviceStatus.scan != null && !lastDeviceStatus.scan.isEmpty());
+        heltecBoardView.updateOledState(lastUiState, linked, lastDeviceStatus.batPct,
+                scanning, lastDeviceStatus.canActive);
+
+        if (tvOledPath != null && lastUiState != null) {
+            String catLbl = "CAN Bus".equals(lastUiState.catLabel) ? "CANBus" : lastUiState.catLabel;
+            String pathText = lastUiState.inSub
+                    ? String.format(Locale.US, "OLED · %s (%d/%d)%s",
+                    catLbl, lastUiState.sub + 1, Math.max(1, lastUiState.subCount),
+                    lastUiState.stealth ? " · STEALTH" : "")
+                    : String.format(Locale.US, "OLED · %s (%d/%d)%s",
+                    catLbl, lastUiState.cat + 1, Math.max(1, lastUiState.catCount),
+                    lastUiState.stealth ? " · STEALTH" : "");
+            if (lastUiState.toast != null && !lastUiState.toast.isEmpty()) {
+                tvOledPath.setText(pathText + " · [" + lastUiState.toast + "]");
+                tvOledPath.setTextColor(ContextCompat.getColor(this, R.color.fh_amber));
+            } else {
+                tvOledPath.setText(pathText);
+                tvOledPath.setTextColor(ContextCompat.getColor(this, R.color.fh_text_muted));
+            }
+        }
+    }
+
     @Override
     public void onUiSynced(FieldhubModels.UiSyncState u) {
-        if (oledCardSlot == null) return;
-
-        String key = u.catId + "|" + u.inSub + "|" + u.sub + "|" + u.item + "|" + u.icon + "|" + u.telView;
-        boolean changed = !key.equals(lastOledRenderKey);
-        lastOledRenderKey = key;
-
-        ivOledIcon.setImageResource(OledIconMapper.resolve(u.icon));
-        int tintColor = "stop".equals(u.icon) ? R.color.fh_red
-                : ("shield".equals(u.icon) || "play".equals(u.icon) ? R.color.fh_green
-                : ("announce".equals(u.icon) || "canbus".equals(u.icon) ? R.color.fh_amber : R.color.fh_primary));
-        ivOledIcon.setColorFilter(ContextCompat.getColor(this, tintColor));
-        tvOledItem.setText(u.item);
-
-        String pathText = u.inSub
-                ? String.format(Locale.US, "OLED · %s (%d/%d)%s", u.catLabel, u.sub + 1, Math.max(1, u.subCount), u.stealth ? " · STEALTH" : "")
-                : String.format(Locale.US, "OLED · Menu (%d/%d)%s", u.cat + 1, Math.max(1, u.catCount), u.stealth ? " · STEALTH" : "");
-        tvOledPath.setText(pathText);
-
-        if (!u.toast.isEmpty()) {
-            tvOledSub.setText("[" + u.toast + "]");
-            tvOledSub.setTextColor(ContextCompat.getColor(this, R.color.fh_amber));
-        } else {
-            tvOledSub.setText(u.subLine.isEmpty() ? u.catLabel : u.subLine);
-            tvOledSub.setTextColor(ContextCompat.getColor(this, R.color.fh_text_muted));
+        if (u == null) return;
+        lastUiState = u;
+        for (int i = 0; i < BOARD_CAT_IDS.length; i++) {
+            if (BOARD_CAT_IDS[i].equals(u.catId)) {
+                localBoardCatIdx = i;
+                break;
+            }
         }
-
-        if (changed) {
-            float slideStart = Math.max(120f, oledCardSlot.getWidth() * 0.45f);
-            oledCardSlot.animate().cancel();
-            oledCardSlot.setTranslationX(slideStart);
-            oledCardSlot.setAlpha(0.25f);
-            oledCardSlot.animate()
-                    .translationX(0f)
-                    .alpha(1f)
-                    .setDuration(180)
-                    .setInterpolator(new DecelerateInterpolator(2.0f))
-                    .start();
-        }
+        refreshBoardWidget();
 
         // Bidirectional page mirror when driven by Heltec PRG button
         if ("board".equals(u.src) && u.seq > 0) {
@@ -459,6 +558,9 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         if (flockAlertBanner == null || tvFlockTitle == null || tvFlockDetail == null || btnFlockMute == null) return;
         if (!visible) {
             flockAlertBanner.setVisibility(View.GONE);
+            if (heltecBoardView != null) {
+                heltecBoardView.updateFlockOverlay(false, false, "", "");
+            }
             return;
         }
         flockAlertBanner.setVisibility(View.VISIBLE);
@@ -477,9 +579,15 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         String idPart = (label != null && !label.isEmpty() && !label.equalsIgnoreCase(mac))
                 ? (label + " · " + mac)
                 : mac;
-        tvFlockDetail.setText(String.format(Locale.US, "[%s] %s · Hits:%d · Drops in %ds",
-                radio, idPart, hits, remSec));
+        String detailLine = String.format(Locale.US, "[%s] %s · Hits:%d · Drops in %ds",
+                radio, idPart, hits, remSec);
+        tvFlockDetail.setText(detailLine);
         btnFlockMute.setText(muted ? "UNMUTE" : "MUTE LED+SFX");
+
+        if (heltecBoardView != null) {
+            heltecBoardView.updateFlockOverlay(true, flashInverted, kind,
+                    String.format(Locale.US, "[%s] %d dBm · %ds", radio, rssi, remSec));
+        }
     }
 
     @Override
@@ -508,19 +616,23 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         float d = getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(ContextCompat.getColor(this, R.color.fh_surface));
         box.setPadding(Math.round(20 * d), Math.round(12 * d), Math.round(20 * d), Math.round(6 * d));
 
         TextView tvHint = new TextView(this);
         tvHint.setText("Enter the 4-digit pairing PIN displayed on the Heltec OLED screen:");
         tvHint.setTextSize(13);
+        tvHint.setTypeface(OledFonts.profont(this));
         tvHint.setTextColor(ContextCompat.getColor(this, R.color.fh_text));
         box.addView(tvHint);
 
         etAuthPin = new EditText(this);
         etAuthPin.setHint("0000");
+        etAuthPin.setHintTextColor(ContextCompat.getColor(this, R.color.fh_text_muted));
+        etAuthPin.setTextColor(ContextCompat.getColor(this, R.color.fh_oled_glow));
         etAuthPin.setGravity(Gravity.CENTER);
-        etAuthPin.setTextSize(26);
-        etAuthPin.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        etAuthPin.setTextSize(28);
+        etAuthPin.setTypeface(OledFonts.profont(this), Typeface.BOLD);
         etAuthPin.setLetterSpacing(0.35f);
         etAuthPin.setInputType(InputType.TYPE_CLASS_NUMBER);
         etAuthPin.setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -533,6 +645,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
 
         tvAuthPinError = new TextView(this);
         tvAuthPinError.setTextColor(ContextCompat.getColor(this, R.color.fh_red));
+        tvAuthPinError.setTypeface(OledFonts.profont(this));
         tvAuthPinError.setTextSize(12);
         tvAuthPinError.setGravity(Gravity.CENTER);
         tvAuthPinError.setPadding(0, Math.round(6 * d), 0, 0);
@@ -594,6 +707,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     @Override
     public void onAuthUnlocked() {
         dismissAuthDialog();
+        refreshBoardWidget();
         Toast.makeText(this, "FIELDHUB unlocked", Toast.LENGTH_SHORT).show();
     }
 
@@ -657,12 +771,14 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         } else {
             renderSubStatus();
         }
+        refreshBoardWidget();
     }
 
     @Override
     public void onStatusUpdated(FieldhubModels.DeviceStatus s) {
         lastDeviceStatus = s;
         renderSubStatus();
+        refreshBoardWidget();
     }
 
     @Override
@@ -675,6 +791,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     public void onLoggingUpdated(FieldhubModels.LoggingState logging) {
         lastLogging = logging;
         renderSubStatus();
+        refreshBoardWidget();
     }
 
     private void renderSubStatus() {
@@ -684,7 +801,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         if (lastLogging.wardriveActive) {
             sb.append("Wardrive (").append(lastLogging.wardriveLoggedAps).append(" APs)");
         } else if (s.canActive) {
-            sb.append("CAN ").append(s.canKbps).append("k (").append(s.counts.canIds).append(" IDs, ").append(s.counts.canFps).append("fps)");
+            sb.append("CANBus ").append(s.canKbps).append("k (").append(s.counts.canIds).append(" IDs, ").append(s.counts.canFps).append("fps)");
         } else {
             sb.append(s.scan.isEmpty() ? "Idle" : s.scan);
             if (s.counts.ap > 0 || s.counts.ble > 0 || s.counts.auth4 > 0) {

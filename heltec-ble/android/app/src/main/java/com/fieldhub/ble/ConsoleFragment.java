@@ -47,7 +47,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
             "wardriver", "wifi", "bluetooth", "portals", "macs", "macros", "canbus"
     };
     private static final String[] CAT_LABELS = {
-            "WarDriver", "WiFi", "Bluetooth", "Portals", "MACs", "Macros", "CAN Bus"
+            "WarDriver", "WiFi", "Bluetooth", "Portals", "MACs", "Macros", "CANBus"
     };
     private static final String[] CAT_ICONS = {
             "wardriver", "wifi", "bluetooth", "portal", "mac", "macro", "canbus"
@@ -300,16 +300,16 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         barScroll.addView(bar);
         root.addView(barScroll);
 
-        // 4. Live Monospace Console
+        // 4. Live ProFont OLED Terminal Console
         consoleScroll = new ScrollView(ctx);
-        consoleScroll.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_terminal_bg));
+        consoleScroll.setBackgroundResource(R.drawable.bg_oled_screen);
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         scrollLp.bottomMargin = dp(6);
         consoleScroll.setLayoutParams(scrollLp);
 
         tvLog = new TextView(ctx);
-        tvLog.setTypeface(Typeface.MONOSPACE);
+        tvLog.setTypeface(OledFonts.profont(ctx));
         tvLog.setTextSize(11.5f);
         tvLog.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         tvLog.setPadding(dp(8), dp(6), dp(8), dp(6));
@@ -323,9 +323,10 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
         etCmd = new EditText(ctx);
         etCmd.setHint("Marauder or fh command (tap Help for syntax)");
-        etCmd.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        etCmd.setTypeface(OledFonts.profont(ctx));
+        etCmd.setTextColor(ContextCompat.getColor(ctx, R.color.fh_oled_glow));
         etCmd.setHintTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
-        etCmd.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface));
+        etCmd.setBackgroundResource(R.drawable.bg_oled_badge);
         etCmd.setPadding(dp(10), dp(7), dp(10), dp(7));
         etCmd.setSingleLine(true);
         etCmd.setTextSize(13);
@@ -339,7 +340,9 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
             }
             return false;
         });
-        inputRow.addView(etCmd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams cmdLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        cmdLp.rightMargin = dp(4);
+        inputRow.addView(etCmd, cmdLp);
 
         MaterialButton btnSend = smallBtn(ctx, "Send", R.color.fh_primary);
         btnSend.setOnClickListener(v -> sendInput());
@@ -355,7 +358,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         pill.setOrientation(LinearLayout.VERTICAL);
         pill.setGravity(Gravity.CENTER_HORIZONTAL);
         pill.setPadding(dp(10), dp(6), dp(10), dp(6));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(74), ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(5);
         pill.setLayoutParams(lp);
 
@@ -367,7 +370,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         TextView tv = new TextView(ctx);
         tv.setText(label);
         tv.setTextSize(10.5f);
-        tv.setTypeface(null, Typeface.BOLD);
+        tv.setTypeface(OledFonts.profont(ctx), Typeface.BOLD);
         tv.setSingleLine(true);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(0, dp(2), 0, 0);
@@ -382,11 +385,10 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         for (int i = 0; i < catPills.size() && i < CAT_IDS.length; i++) {
             boolean active = CAT_IDS[i].equals(activeCatId);
             LinearLayout pill = catPills.get(i);
-            pill.setBackgroundColor(ContextCompat.getColor(ctx,
-                    active ? R.color.fh_primary_dark : R.color.fh_surface));
+            pill.setBackgroundResource(active ? R.drawable.bg_oled_badge : R.drawable.bg_oled_panel);
             ImageView iv = (ImageView) pill.getChildAt(0);
             TextView tv = (TextView) pill.getChildAt(1);
-            int fg = ContextCompat.getColor(ctx, active ? R.color.fh_text : R.color.fh_text_muted);
+            int fg = ContextCompat.getColor(ctx, active ? R.color.fh_oled_glow : R.color.fh_text_muted);
             iv.setColorFilter(fg);
             tv.setTextColor(fg);
         }
@@ -442,12 +444,17 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
                 .setInterpolator(new DecelerateInterpolator(2.0f))
                 .start();
 
-        if (syncToHeltec && ble.isLinked()) {
-            ble.sendUiNav(catId, -1);
-            if ("portals".equals(catId)) ble.sendControl("fh portals");
-            else if ("macs".equals(catId)) ble.sendControl("fh targets");
-            else if ("macros".equals(catId)) ble.sendControl("fh macros");
-            else if ("canbus".equals(catId)) ble.sendControl("fh can status");
+        if (syncToHeltec) {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).syncBoardFromLocalCategory(catId);
+            }
+            if (ble.isLinked()) {
+                ble.sendUiNav(catId, -1);
+                if ("portals".equals(catId)) ble.sendControl("fh portals");
+                else if ("macs".equals(catId)) ble.sendControl("fh targets");
+                else if ("macros".equals(catId)) ble.sendControl("fh macros");
+                else if ("canbus".equals(catId)) ble.sendControl("fh can status");
+            }
         }
     }
 
@@ -472,6 +479,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
         tvWardriveBanner = new TextView(ctx);
         tvWardriveBanner.setTextSize(11);
+        tvWardriveBanner.setTypeface(OledFonts.profont(ctx));
         tvWardriveBanner.setPadding(dp(6), dp(2), 0, dp(2));
         top.addView(tvWardriveBanner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(top);
@@ -493,6 +501,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         TextView tvChHdr = new TextView(ctx);
         tvChHdr.setText("2.4 GHz Channel Congestion (Ch 1–13)");
         tvChHdr.setTextSize(10);
+        tvChHdr.setTypeface(OledFonts.profont(ctx));
         tvChHdr.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
         tvChHdr.setPadding(0, dp(3), 0, dp(2));
         card.addView(tvChHdr);
@@ -505,19 +514,25 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         card.addView(chChartBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
         renderChannelChart();
 
+        HorizontalScrollView mScroll = new HorizontalScrollView(ctx);
+        mScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout macroStrip = new LinearLayout(ctx);
         macroStrip.setOrientation(LinearLayout.HORIZONTAL);
         macroStrip.setPadding(0, dp(4), 0, 0);
+        MaterialButton mPcap = smallBtn(ctx, "PCAP Viewer", R.color.fh_primary);
+        mPcap.setOnClickListener(v -> showPcapPickerDialog());
         MaterialButton mRecon = smallBtn(ctx, "Macro: Quick Recon", R.color.fh_green);
         mRecon.setOnClickListener(v -> ble.sendControl("fh macro_run 0"));
         MaterialButton mProbe = smallBtn(ctx, "Macro: Probe Sniff", R.color.fh_green);
         mProbe.setOnClickListener(v -> ble.sendControl("fh macro_run 2"));
         MaterialButton mCsi = smallBtn(ctx, "CSI Motion", R.color.fh_surface_alt);
         mCsi.setOnClickListener(v -> showCsiMotionDialog());
+        macroStrip.addView(mPcap);
         macroStrip.addView(mRecon);
         macroStrip.addView(mProbe);
         macroStrip.addView(mCsi);
-        card.addView(macroStrip);
+        mScroll.addView(macroStrip);
+        card.addView(mScroll);
         return card;
     }
 
@@ -686,13 +701,13 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
             tvPortalStatus.setText("PORTAL LIVE · SSID: " + latestPortals.ap + " · HTML: /portals/" + latestPortals.active);
             tvPortalStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
             btnPortalToggle.setText("Stop Portal");
-            btnPortalToggle.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_red));
+            OledFonts.styleOledButton(btnPortalToggle, ctx, R.color.fh_red);
         } else {
             tvPortalStatus.setText("Ready (conflict-free) · Selected: /portals/"
                     + (latestPortals.active.isEmpty() ? "--" : latestPortals.active));
             tvPortalStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
             btnPortalToggle.setText("Start Portal");
-            btnPortalToggle.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_green));
+            OledFonts.styleOledButton(btnPortalToggle, ctx, R.color.fh_green);
         }
         if (etPortalAp != null && !etPortalAp.hasFocus() && !latestPortals.ap.isEmpty()) {
             etPortalAp.setText(latestPortals.ap);
@@ -1005,19 +1020,19 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         }
     }
 
-    // ---------- Category 7: CAN Bus (ESP32-S3 TWAI on Header J3 Pin 4 & Pin 6) ----------
+    // ---------- Category 7: CANBus (ESP32-S3 TWAI on Header J3 Pin 4 & Pin 6) ----------
     private View buildCanBusPanel(Context ctx) {
         LinearLayout card = deckCard(ctx);
 
         TextView tvWire = new TextView(ctx);
-        tvWire.setText("HEADER J3 WIRING (GNSS 38/39 UNTOUCHED):\n"
+        tvWire.setText("CANBus HEADER J3 WIRING (GNSS 38/39 UNTOUCHED):\n"
                 + "  CANH -> 3.3V Transceiver -> Heltec Pin 4 (GPIO 4 / TX)\n"
                 + "  CANL -> 3.3V Transceiver -> Heltec Pin 6 (GPIO 6 / RX)\n"
                 + "Use SN65HVD230 or TJA1051T/3 between GPIO 4/6 & CANable 2.0 / OBD-II");
         tvWire.setTextSize(10.5f);
-        tvWire.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvWire.setTypeface(OledFonts.profont(ctx), Typeface.BOLD);
         tvWire.setTextColor(ContextCompat.getColor(ctx, R.color.fh_amber));
-        tvWire.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_bg));
+        tvWire.setBackgroundResource(R.drawable.bg_oled_badge);
         tvWire.setPadding(dp(7), dp(5), dp(7), dp(5));
         card.addView(tvWire);
 
@@ -1027,21 +1042,24 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
         ctrlRow.setPadding(0, dp(5), 0, dp(3));
 
+        MaterialButton bMon = smallBtn(ctx, "Live CANBus Monitor", R.color.fh_primary);
+        bMon.setOnClickListener(v -> CanBusMonitorDialog.show(requireContext(), ble, latestCan));
         MaterialButton bPin = smallBtn(ctx, "Show Pins on OLED", R.color.fh_amber);
         bPin.setOnClickListener(v -> ble.sendControl("fh can pinout"));
         MaterialButton b500 = smallBtn(ctx, "500k Listen", R.color.fh_green);
         b500.setOnClickListener(v -> ble.sendControl("fh can start 500 listen"));
-        MaterialButton b250 = smallBtn(ctx, "250k", R.color.fh_primary);
+        MaterialButton b250 = smallBtn(ctx, "250k", R.color.fh_surface_alt);
         b250.setOnClickListener(v -> ble.sendControl("fh can start 250 listen"));
-        MaterialButton b125 = smallBtn(ctx, "125k", R.color.fh_primary);
+        MaterialButton b125 = smallBtn(ctx, "125k", R.color.fh_surface_alt);
         b125.setOnClickListener(v -> ble.sendControl("fh can start 125 listen"));
-        MaterialButton b1m = smallBtn(ctx, "1M", R.color.fh_primary);
+        MaterialButton b1m = smallBtn(ctx, "1M", R.color.fh_surface_alt);
         b1m.setOnClickListener(v -> ble.sendControl("fh can start 1000 listen"));
         MaterialButton bObd = smallBtn(ctx, "OBD-II Read", R.color.fh_primary_dark);
         bObd.setOnClickListener(v -> ble.sendControl("fh can obd 500"));
-        MaterialButton bStop = smallBtn(ctx, "Stop CAN", R.color.fh_red);
+        MaterialButton bStop = smallBtn(ctx, "Stop CANBus", R.color.fh_red);
         bStop.setOnClickListener(v -> ble.sendControl("fh can stop"));
 
+        ctrlRow.addView(bMon);
         ctrlRow.addView(bPin);
         ctrlRow.addView(b500);
         ctrlRow.addView(b250);
@@ -1054,13 +1072,13 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
         tvCanStatus = new TextView(ctx);
         tvCanStatus.setTextSize(11);
-        tvCanStatus.setTypeface(Typeface.MONOSPACE);
+        tvCanStatus.setTypeface(OledFonts.profont(ctx));
         tvCanStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         card.addView(tvCanStatus);
 
         tvCanObd = new TextView(ctx);
         tvCanObd.setTextSize(11);
-        tvCanObd.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvCanObd.setTypeface(OledFonts.profont(ctx), Typeface.BOLD);
         tvCanObd.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
         tvCanObd.setVisibility(View.GONE);
         card.addView(tvCanObd);
@@ -1229,6 +1247,8 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
     private void showToolsMenu() {
         String[] items = {
+                "PCAP Packet Viewer & Hex Inspector",
+                "Live CANBus Monitor & OBD-II",
                 "Foxhunt (Signal Strength)",
                 "CSI Motion Monitor",
                 "RemoteID Drone Receiver",
@@ -1237,17 +1257,49 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
                 "LAN Discovery (Ping / ARP / Ports)"
         };
         new AlertDialog.Builder(requireContext())
-                .setTitle("FIELDHUB Tools")
+                .setTitle("FIELDHUB Power Tools")
                 .setItems(items, (d, which) -> {
                     switch (which) {
-                        case 0: showFoxhuntDialog(); break;
-                        case 1: showCsiMotionDialog(); break;
-                        case 2: showRemoteIdDialog(); break;
-                        case 3: showReconDialog(); break;
-                        case 4: showListsChannelDialog(); break;
-                        case 5: showLanDiscoveryDialog(); break;
+                        case 0: showPcapPickerDialog(); break;
+                        case 1: CanBusMonitorDialog.show(requireContext(), ble, latestCan); break;
+                        case 2: showFoxhuntDialog(); break;
+                        case 3: showCsiMotionDialog(); break;
+                        case 4: showRemoteIdDialog(); break;
+                        case 5: showReconDialog(); break;
+                        case 6: showListsChannelDialog(); break;
+                        case 7: showLanDiscoveryDialog(); break;
                     }
                 })
+                .show();
+    }
+
+    private void showPcapPickerDialog() {
+        Context ctx = requireContext();
+        List<FieldhubModels.LocalLogFile> pcaps = new ArrayList<>();
+        for (FieldhubModels.LocalLogFile lf : ble.getLocalLogger().listLocalFiles()) {
+            if ("pcap".equals(lf.kind) || lf.name.toLowerCase(Locale.US).endsWith(".pcap")) {
+                pcaps.add(lf);
+            }
+        }
+        if (pcaps.isEmpty()) {
+            Toast.makeText(ctx,
+                    "No local .pcap files yet — run sniffpmkid / sniffraw and pull from Captures tab",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (pcaps.size() == 1) {
+            PacketViewerDialog.show(ctx, new java.io.File(pcaps.get(0).path));
+            return;
+        }
+        String[] names = new String[pcaps.size()];
+        for (int i = 0; i < pcaps.size(); i++) {
+            names[i] = pcaps.get(i).name + " (" + pcaps.get(i).size + " B)";
+        }
+        new AlertDialog.Builder(ctx)
+                .setTitle("Select .pcap Capture to Inspect")
+                .setItems(names, (d, which) ->
+                        PacketViewerDialog.show(ctx, new java.io.File(pcaps.get(which).path)))
+                .setNegativeButton("Cancel", null)
                 .show();
     }
 
@@ -1400,7 +1452,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private LinearLayout deckCard(Context ctx) {
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface));
+        card.setBackgroundResource(R.drawable.bg_oled_panel);
         card.setPadding(dp(8), dp(7), dp(8), dp(7));
         return card;
     }
@@ -1414,6 +1466,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         TextView tv = new TextView(ctx);
         tv.setText(label + ": ");
         tv.setTextSize(10.5f);
+        tv.setTypeface(OledFonts.profont(ctx));
         tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
         wrap.addView(tv);
 
@@ -1443,9 +1496,8 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         MaterialButton b = new MaterialButton(ctx);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(11);
-        b.setTextColor(0xFFFFFFFF);
-        b.setBackgroundTintList(ContextCompat.getColorStateList(ctx, bgColorRes));
+        b.setTextSize(10.5f);
+        OledFonts.styleOledButton(b, ctx, bgColorRes);
         b.setMinHeight(0);
         b.setMinWidth(0);
         b.setMinimumHeight(dp(28));
@@ -1524,7 +1576,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         Context ctx = getContext();
         if (latestLogging.wardriveActive) {
             btnWardriveToggle.setText("Stop Wardrive");
-            btnWardriveToggle.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_red));
+            OledFonts.styleOledButton(btnWardriveToggle, ctx, R.color.fh_red);
             String gpsStr = latestPhoneGps.hasFix
                     ? String.format(Locale.US, "GPS ±%.0fm (%d sat)", latestPhoneGps.accuracy, latestPhoneGps.satsUsed)
                     : "Acquiring GPS...";
@@ -1533,7 +1585,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
                     latestPhoneGps.hasFix ? R.color.fh_green : R.color.fh_amber));
         } else {
             btnWardriveToggle.setText("Start Wardrive (Phone GPS)");
-            btnWardriveToggle.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_green));
+            OledFonts.styleOledButton(btnWardriveToggle, ctx, R.color.fh_green);
             tvWardriveBanner.setText(latestLogging.phoneOnlyMode
                     ? "Phone-only WiGLE logging ON"
                     : "Heltec flash logging enabled");

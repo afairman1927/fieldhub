@@ -2,11 +2,11 @@
   <img src="../assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (FHM v3.0.1) — CLI & Tool Reference Manual
+# FIELDHUB Marauder (FHM v3.1.1) — CLI & Tool Reference Manual
 
-Complete syntax reference and function guide for the ESP32 Marauder CLI, Global Flock/ALPR/LPRD Proximity Alarm, CAN Bus TWAI listener, Watchlist/Sentry engine, and FIELDHUB control commands compiled into the standalone **Heltec WiFi LoRa 32 V4.3 R2** (`MARAUDER_HELTEC_BLE`) firmware.
+Complete syntax reference and function guide for the ESP32 Marauder CLI, Global Flock/ALPR/LPRD Proximity Alarm, `CANBus` TWAI listener, Watchlist/Sentry engine, and FIELDHUB control commands compiled into the standalone **Heltec WiFi LoRa 32 V4.3 R2** (`MARAUDER_HELTEC_BLE`) firmware.
 
-> **Authorization Notice:** Operate RF monitoring, LAN discovery, CAN Bus listening, and lab testing tools strictly on networks, vehicles, devices, and spectrum you own or have explicit written authorization to assess.
+> **Authorization Notice:** Operate RF monitoring, LAN discovery, `CANBus` listening, and lab testing tools strictly on networks, vehicles, devices, and spectrum you own or have explicit written authorization to assess.
 
 ---
 
@@ -19,16 +19,17 @@ Complete syntax reference and function guide for the ESP32 Marauder CLI, Global 
 - `"<text>"` — quoted string argument (required when a value contains spaces).
 - All commands are **newline-terminated** and accepted over **BLE (`CMD` characteristic)** or **USB-C CDC Serial (`115200` baud)**.
 
-### Heltec + Android Companion Behavior (`v3.0.1`)
+### Heltec + Android Companion Behavior (`v3.1.1`)
+- **OLED Turquoise-Cyan Matrix UI, Flipper-Style Heltec Board Widget & Power Tools:** The Android app renders an interactive Heltec V4.3 R2 board with swipeable turquoise-cyan `ProFont` OLED mirroring physical PRG controls in lockstep, plus **Multi-Session Regional Wardrive Atlases** (4 free Leaflet layers, MAC deduplication, KML/GPX/Merged WiGLE CSV export), a built-in pure-Java **`.pcap` Packet Viewer & Hex Inspector** (802.11/RadioTap/EAPOL M1–M4 + OUI lookup), and a **Live `CANBus` Monitor & OBD-II Analyzer** (byte-diff table, per-ID `dtMs`/Hz, 5 OBD-II gauges, `candump`/SavvyCAN CSV export).
 - **Worldwide Stationary & Vehicle-Mounted FLOCK / ALPR / LPRD Proximity Alarm:** Passive BLE + Wi-Fi detection runs automatically across **all** active scans (covering Flock Safety, Axon Fleet/Signal/BodyWorn, Motorola/Vigilant/WatchGuard, Genetec AutoVu, Leonardo/ELSAG, Rekor/Neology/PIPS, Jenoptik/Kapsch/Vitronic/PoliScan/Gatso/Tattile/Survision/AeroRanger/Redflex/Acusensus, and global ALPR/ANPR/LPRD markers). Any match drives a ~9 Hz strobing Heltec LED (`GPIO 35`), full-screen flashing **`!! FLOCK !!` / `!! CAR LPR !!`** OLED takeover (waking from Stealth Mode), and Android's flashing banner + repeating radar tone + intense haptics. Alarms repeat continuously while the unit remains in range and auto-clear **10 s** after it falls off (`fh flock_hold <5-60>`). Tapping **`MUTE LED+SFX`** (or Heltec **PRG** / `fh flock_mute 1`) silences the strobing LED and phone sound/haptics **without stopping the OLED alert**.
 - **Full Offline 46,500+ IEEE OUI Database:** The Android app bundles **46,521 official IEEE MA-L/MA-M/MA-S/IAB entries** merged with Heltec's flash OUI table, `/oui_db.csv` custom entries, and `/protected_macs.txt` guardrail, resolving MAC lookups instantly offline and echoing `[OUI]` results in the Console.
 - **Zero-Disconnect Concurrent NimBLE Scanning:** ESP32-S3 runs NimBLE **Peripheral (Android GATT Server)** and **Observer (`NimBLEScan`)** simultaneously (`8 KB` host stack, continuous scanning without 1 s blind gaps). All Bluetooth scans (`sniffbt`, `sniffbt -t flock`, `airtag`, `flipper`, `meta`, `ibeacon`, `sniffskim`, `remoteid scan`, `foxhunt -b`, `recon ble`, `mactrack`) stream live over the authenticated BLE link with **zero disconnects** and **zero Wi-Fi SoftAP overhead**, allowing `Flock` and `RemoteID` to scan both BLE and Wi-Fi simultaneously. By default (`fh bt_timer 0`), scans run untimed until `STOP` (or auto-stop after `--dur <sec>` if provided).
-- **Random 4-Digit OLED Pairing Lock PIN on Boot:** On every reboot, the Heltec generates a random 4-digit PIN (`0000`–`9999`) via `esp_random()` and sits idle on the **`PAIRING LOCK`** OLED screen. Wireless BLE commands (other than `fh ping` and `fh auth <PIN>`) are rejected until unlocked (4 wrong tries -> 10 s lockout); wired USB-C CDC remains locally unlocked.
-- **3-Second Auto-Return Status Display & Dynamic Counters:** After 3 seconds of menu inactivity, the Heltec OLED automatically returns to the **Live Status Display**, showing active counters for whichever scanner is running (Wi-Fi AP/STA/Beacons/Probes/Auth/Mgmt/Data, BT/Flock/AirTag/RemoteID/Packets, LAN IPs, CAN unique IDs/FPS, Foxhunt RSSI bar, or Idle summary). Enable **Stealth OLED** (`fh stealth 1`) to blank the panel after 3 s idle once unlocked.
+- **Random 4-Digit OLED Pairing Lock PIN on Boot:** On every reboot, the Heltec plays the fixed `2FA -> AUTOMATION` simultaneous-wipe OLED boot animation, generates a random 4-digit PIN (`0000`–`9999`) via `esp_random()`, and sits idle on the **`PAIRING LOCK`** OLED screen. Wireless BLE commands (other than `fh ping` and `fh auth <PIN>`) are rejected until unlocked (4 wrong tries -> 10 s lockout); wired USB-C CDC remains locally unlocked.
+- **3-Second Auto-Return Status Display & Dynamic Counters:** After 3 seconds of menu inactivity, the Heltec OLED automatically returns to the **Live Status Display**, showing active counters for whichever scanner is running (Wi-Fi AP/STA/Beacons/Probes/Auth/Mgmt/Data, BT/Flock/AirTag/RemoteID/Packets, LAN IPs, `CANBus` unique IDs/FPS, Foxhunt RSSI bar, or Idle summary). Enable **Stealth OLED** (`fh stealth 1`) to blank the panel after 3 s idle once unlocked.
 - **MAJOR `4/4` Auth Packet Alert:** Capturing all 4 EAPOL authentication packets for an authorized network triggers a 3.5-second pulsing inverted **`4/4 AUTH CAPTURED!`** OLED takeover + white LED strobe + Android dialog & haptic vibration, then returns to the Status screen.
 - **Post-Scan Last-10 Paged Results, Persistent `.json` Snapshots & Target Focus:** When a scan stops (or via `fh results`), the Heltec emits `@FH:SCAN_RESULTS:` containing the last 10 SSIDs/APs, Stations/MACs, BLE devices, and LAN IPs plus a 13-channel Wi-Fi congestion histogram. Android automatically saves each non-empty snapshot to `scan_results_YYYYMMDD_HHmmss.json` (+ `Downloads/FIELDHUB/`); open **Results** or tap **Inspect** on any saved `.json` in **Captures** (5 per page) and use `fh focus <ap|sta|ble|ip|clear> <id>` to filter console output and act on one target.
-- **Phone-Local Logging (default ON):** After unlock, the Android companion disables Heltec `SavePCAP` (`settings -s SavePCAP disable`) so routine Wi-Fi scans, CAN logs, and Phone-GPS wardriving save directly to phone storage + `Downloads/FIELDHUB/`.
-- **Packet Captures & Low-Battery Safe Flush:** High-bandwidth raw captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) temporarily use Heltec's RAM double-buffer PCAP writer and auto-pull with CRC32 verification on `STOP`. If battery stays below 15% (`3.45 V`) for 10 seconds, the watchdog flushes buffers, halts active scans, and sends a `@FH:EVENT:{"type":"low_bat"}` alert.
+- **Phone-Local Logging (default ON):** After unlock, the Android companion disables Heltec `SavePCAP` (`settings -s SavePCAP disable`) so routine Wi-Fi scans, `CANBus` logs, and Phone-GPS wardriving save directly to phone storage + `Downloads/FIELDHUB/`.
+- **Packet Captures & Low-Battery Safe Flush:** High-bandwidth raw captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) temporarily use Heltec's RAM double-buffer PCAP writer and auto-pull with CRC32 verification on `STOP` (inspectable directly via **Captures -> Inspect PCAP** or **WiFi -> PCAP Viewer**). If battery stays below 15% (`3.45 V`) for 10 seconds, the watchdog flushes buffers, halts active scans, and sends a `@FH:EVENT:{"type":"low_bat"}` alert.
 
 ---
 
@@ -186,13 +187,13 @@ Unified passive situational-awareness collector that correlates APs, probes, rep
 - Output is saved directly on the phone (and exported to `Downloads/FIELDHUB/`) as a deduplicated **WiGLE 1.4 CSV** (`wardrive_YYYYMMDD_HHmmss.csv`) keeping the strongest-RSSI coordinates per BSSID.
 
 ### Interactive Wardrive Map Overlay & KML / GPX Export (`Map` Tab)
-- Open the **Map** tab (or tap **Map** next to any `.csv` in **Captures**) to plot geocoded detections color-coded by OUI category (`IoT`, `UAS`, `Camera`, `Router`, `Other`).
-- Tap **Drop/Pick CSV** to import any external WiGLE CSV from phone storage onto the overlay alongside your live Phone GPS marker.
-- Renders on OpenStreetMap/Leaflet when online and automatically switches to an embedded **zero-network HTML5 Canvas Radar Map** when offline in the field.
-- Tap **Export KML** (Google Earth / ATAK) or **Export GPX** to write `.kml` / `.gpx` files to `Downloads/FIELDHUB/` and open the Android Share sheet; tap **Share Session ZIP** in **Captures** to bundle CSVs, logs, and PCAPs into one archive.
+- Open the **Map** tab (or tap **Map** next to any `.csv` in **Captures**) to plot geocoded detections color-coded by OUI category (`Flock`, `IoT`, `UAS`, `Camera`, `Router`, `Other`), or tap **`+ Merge Atlas`** to combine unlimited wardrive sessions into persistent town/city/state Regional Atlases with MAC deduplication and 46.5k IEEE vendor lookup.
+- Tap **Drop CSV** to import any external WiGLE CSV from phone storage onto the overlay alongside your live Phone GPS marker.
+- Switch between 4 free Leaflet map layers (**`OLED Cyan`**, **`Street OSM`**, **`Satellite`**, **`Offline Radar`** — zero native Maps SDK) with high-performance `L.canvas()` rendering and live SSID/MAC/Vendor search.
+- Tap **KML** (Google Earth / ATAK), **GPX**, or **CSV** (Merged WiGLE 1.4 CSV) to write exports to `Downloads/FIELDHUB/` and open the Android Share sheet; tap **Share Session ZIP** in **Captures** to bundle CSVs, logs, and PCAPs into one archive.
 
 ### Optional External Heltec SH1.25-8P GNSS Commands
-*(Active only if a 9600-baud UART GNSS module is physically attached to Heltec `GPIO 39/38/34/40/42/41` — completely untouched by the Header J3 `Pin 4`/`Pin 6` CAN Bus interface.)*
+*(Active only if a 9600-baud UART GNSS module is physically attached to Heltec `GPIO 39/38/34/40/42/41` — completely untouched by the Header J3 `Pin 4`/`Pin 6` `CANBus` interface.)*
 
 | Command | Syntax | Description |
 |---|---|---|
@@ -244,7 +245,7 @@ Intercepted directly by `fieldhub_heltec_ui.cpp` over BLE `CMD` (`7f1d0002-...`)
 | `fh status` | `fh status` | Emits `@FH:STATUS:{...}` JSON (`fw`, scan state, dynamic `counts`, `chHist`, optional BT auto-stop timer, `stealth`, `canActive`, `watchCount`, `sentryOn`, `focus`, battery % & mV, external GPS, heap, PSRAM, LittleFS, uptime, Wi-Fi IP, Reticulum summary). |
 | `fh results` | `fh results` | Emits `@FH:SCAN_RESULTS:{aps,stas,ble,ips,chHist}` containing the last 10 discovered SSIDs/APs, Stations/MACs, BLE devices, and LAN IPs (displayed 5 per page in Android `Results` and auto-saved as `scan_results_*.json`). |
 | `fh focus` | `fh focus <ap\|sta\|ble\|ip\|clear> [id]` | Locks onto a single discovered AP index, Station index, BLE index, or IP address (marking it selected and filtering the Android console to matching lines) or clears focus. |
-| `fh can` | `fh can start <125\|250\|500\|1000> [listen\|obd]` <br> `fh can obd [kbps]` <br> `fh can filter <hex\|clear>` <br> `fh can pinout\|status\|stop` | Controls ESP32-S3 hardware TWAI CAN Bus on Header J3 **`GPIO 4` (`TX`)** & **`GPIO 6` (`RX`)** (remains completely dormant/uninstalled at boot until started). Emits `@FH:CAN:{...}` with wiring pins, bitrate, FPS, OBD-II PIDs, and last 10 unique CAN IDs. |
+| `fh can` | `fh can start <125\|250\|500\|1000> [listen\|obd]` <br> `fh can obd [kbps]` <br> `fh can filter <hex\|clear>` <br> `fh can pinout\|status\|stop` | Controls ESP32-S3 hardware TWAI `CANBus` on Header J3 **`GPIO 4` (`TX`)** & **`GPIO 6` (`RX`)** (remains completely dormant/uninstalled at boot until started). Emits `@FH:CAN:{...}` with wiring pins, bitrate, FPS, OBD-II PIDs, and up to 16 recent unique `CANBus` IDs with cycle period (`dt`). |
 | `fh watch` | `fh watch <MAC\|OUI\|SSID> <0\|1> [label]` | Adds (`1`) or removes (`0`) a MAC address, OUI prefix, or SSID from LittleFS `/watchlist.txt` for instant hit alerts and emits `@FH:WATCHLIST:{...}`. |
 | `fh watchlist` | `fh watchlist` | Emits `@FH:WATCHLIST:{sentry,peer,items:[...]}` JSON listing current watchlist rules and LoRa Sentry state. |
 | `fh sentry` | `fh sentry <0\|1> [peer32hex\|clear]` | Enables/disables Off-Grid 915 MHz LoRa Sentry forwarding (relays rate-limited Watchlist, `4/4` Auth, Flock, and RemoteID alerts to the configured Reticulum peer). |
@@ -294,13 +295,13 @@ DC:A6:32,Raspberry Pi Trading
 
 ---
 
-## 12. CAN Bus (ESP32-S3 TWAI — Header J3 `Pin 4` & `Pin 6`)
+## 12. CANBus (ESP32-S3 TWAI — Header J3 `Pin 4` & `Pin 6`)
 
-FIELDHUB `v3.0.0` includes a dedicated **`CAN Bus`** category on both the Heltec OLED carousel and the Android **Console** deck powered by the ESP32-S3 hardware TWAI controller (`CAN 2.0B`). The TWAI driver remains **completely dormant/uninstalled at boot** and only runs when manually started.
+FIELDHUB `v3.1.1` includes a dedicated **`CANBus`** category on both the Heltec OLED carousel and the Android **Console** deck (plus the full-screen **`Live CANBus Monitor`** dialog) powered by the ESP32-S3 hardware TWAI controller (`CAN 2.0B`). The TWAI driver remains **completely dormant/uninstalled at boot** and only runs when manually started.
 
 ### Exact Heltec V4.3 R2 Wiring (Header J3 — GNSS `GPIO 38`/`39` Untouched)
 
-| CAN Signal | External 3.3 V Transceiver (`SN65HVD230` / `TJA1051T/3`) | Heltec Header J3 Pin | Notes |
+| CANBus Signal | External 3.3 V Transceiver (`SN65HVD230` / `TJA1051T/3`) | Heltec Header J3 Pin | Notes |
 |---|---|---:|---|
 | **`CANH`** | Transceiver `CANH` <-> Transceiver `TXD` (`D`) | **`Pin 4`** (`GPIO 4`, `CAN_TX`) | Displayed on OLED as `CANH -> XCVR -> Pin 4` |
 | **`CANL`** | Transceiver `CANL` <-> Transceiver `RXD` (`R`) | **`Pin 6`** (`GPIO 6`, `CAN_RX`) | Displayed on OLED as `CANL -> XCVR -> Pin 6` |
@@ -310,9 +311,9 @@ FIELDHUB `v3.0.0` includes a dedicated **`CAN Bus`** category on both the Heltec
 
 ### Modes & Commands
 - **Safe Passive Listen (`TWAI_MODE_LISTEN_ONLY`, default):** Zero ACK / zero bus interference. Supports `125`, `250`, `500` (standard OBD-II), and `1000` kbps (`fh can start <kbps> listen`).
-- **Read-Only OBD-II Telemetry (`fh can obd [500]`):** Sends standard read-only SAE J1979 Mode 01 diagnostic PID requests (`0x7DF` -> `0x7E8`: RPM, Vehicle Speed, Coolant Temp, Throttle %, Engine Load) at 1 Hz.
-- **ID Inspection & Filtering:** View the last 10 unique arbitration IDs (5 per page in Android), tap any ID to filter console/candump logging (`fh can filter <HEX>` / `fh can filter clear`), and inspect saved `candump` logs in **Captures**.
-- **Pinout Display:** Run `fh can pinout` or select **`CAN Bus -> Wiring Pins`** on Heltec OLED to display the full-screen `Pin 4` / `Pin 6` wiring reminder.
+- **Read-Only OBD-II Telemetry (`fh can obd [500]`):** Sends standard read-only SAE J1979 Mode 01 diagnostic PID requests (`0x7DF` -> `0x7E8`: RPM, Vehicle Speed, Coolant Temp, Throttle %, Engine Load) at 1 Hz — rendered live on Android's 5-gauge OBD-II dashboard.
+- **Live Monitor, Byte-Diff Highlighting & Exports:** Open **`CANBus -> Live CANBus Monitor`** for SavvyCAN-style per-byte change highlighting, per-ID cycle timing (`dtMs` / Hz), tap-to-filter (`fh can filter <HEX>` / `fh can filter clear`), and one-tap **SocketCAN `candump` (.log) & SavvyCAN (.csv)** export to Captures & `Downloads/FIELDHUB/`.
+- **Pinout Display:** Run `fh can pinout` or select **`CANBus -> Wiring Pins`** on Heltec OLED to display the full-screen `Pin 4` / `Pin 6` wiring reminder.
 
 ---
 

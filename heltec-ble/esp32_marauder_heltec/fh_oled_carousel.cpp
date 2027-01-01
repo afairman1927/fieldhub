@@ -93,7 +93,7 @@ static const FhCatMeta FH_CATS[CAT_COUNT] = {
   { "lora",      "LoRa RNS",   "lora",      ICON_LORA,      2 },
   { "macs",      "MAC Lookup", "mac",       ICON_MAC,       0 },
   { "macros",    "Macros",     "macro",     ICON_MACRO,     0 },
-  { "canbus",    "CAN Bus",    "canbus",    ICON_CANBUS,    0 },
+  { "canbus",    "CANBus",     "canbus",    ICON_CANBUS,    0 },
   { "system",    "System",     "system",    ICON_SYSTEM,    4 },
 };
 
@@ -173,7 +173,7 @@ static void markUiActivity(bool wakeCarousel = true) {
   fhForceRedraw = true;
 }
 
-// ---------- Exact User-Supplied 5-Phase Boot Animation ("2FA" -> "Automation" -> "AUTOMATION") ----------
+// ---------- Smooth Zero-Overlap Boot Animation ("2FA" -> "Automation" -> All-At-Once "AUTOMATION") ----------
 static void drawBootCharAt(int x, int y, char ch) {
   char buf[2] = {ch, '\0'};
   fhOled.drawStr(x, y, buf);
@@ -184,6 +184,7 @@ static void playBootAnimation() {
   fhOled.setFont(u8g2_font_profont22_tr);
   fhOled.setFontRefHeightExtendedText();
   fhOled.setDrawColor(1);
+  fhOled.setMaxClipWindow();
 
   const int charW = 12;
   const int startX = 4;
@@ -191,124 +192,131 @@ static void playBootAnimation() {
   const char* lowerWord = "Automation";
   const char* upperWord = "AUTOMATION";
 
-  // --- PHASE 1: "2FA" slides in cleanly from the right ---
-  for (int x = 128; x >= startX; x -= 6) {
+  // --- PHASE 1: "2FA" slides cleanly from right to startX ---
+  for (int x = 128; x >= startX; x -= 8) {
+    int drawX = (x < startX) ? startX : x;
     fhOled.clearBuffer();
-    fhOled.drawStr(x, baseY, "2FA");
+    fhOled.drawStr(drawX, baseY, "2FA");
     fhOled.sendBuffer();
-    delay(14);
+    delay(12);
   }
-  delay(250);
+  fhOled.clearBuffer();
+  fhOled.drawStr(startX, baseY, "2FA");
+  fhOled.sendBuffer();
+  delay(180);
 
-  // --- PHASE 2: "utomation" slams in with 2 hits: knocks off "2", then "F" ---
+  // --- PHASE 2A: "utomation" slides smoothly from right and docks flush onto 'A' ---
   int twoX = startX;
   int fX   = startX + charW;
-  int aX   = startX + (2 * charW);
-  int utoX = 128;
+  const int aDockX = startX + (2 * charW);
+  const int utoDockX = startX + (3 * charW);
 
-  // Hit 1: "utomation" drives "A" into "2FA" and knocks "2" off the left side
-  const int hit1Target = startX + (3 * charW);
-  while (utoX > hit1Target) {
-    utoX -= 6;
-    aX = utoX - charW;
-    if (aX <= fX + charW) {
-      twoX -= 10;
-    }
+  for (int utoX = 128; utoX > utoDockX; ) {
+    utoX -= 8;
+    if (utoX < utoDockX) utoX = utoDockX;
+    fhOled.clearBuffer();
+    drawBootCharAt(twoX, baseY, '2');
+    drawBootCharAt(fX, baseY, 'F');
+    drawBootCharAt(aDockX, baseY, 'A');
+    fhOled.drawStr(utoX, baseY, "utomation");
+    fhOled.sendBuffer();
+    delay(12);
+  }
+
+  // --- PHASE 2B: Hit 1 — Solid "Automation" drives into 'F', launching '2' cleanly off-screen left ---
+  int autoX = aDockX;
+  for (int step = 0; step < 3; step++) {
+    autoX -= 3;
+    if (fX > autoX - charW) fX = autoX - charW;
+    twoX -= 10;
+    if (twoX > fX - charW) twoX = fX - charW;
 
     fhOled.clearBuffer();
     if (twoX > -charW) drawBootCharAt(twoX, baseY, '2');
     drawBootCharAt(fX, baseY, 'F');
-    drawBootCharAt(aX, baseY, 'A');
-    fhOled.drawStr(utoX, baseY, "utomation");
+    fhOled.drawStr(autoX, baseY, lowerWord);
     fhOled.sendBuffer();
     delay(14);
   }
 
-  // Pull back slightly for wind-up
+  // Wind-up pullback: "Automation" pulls back cleanly while 'F' settles and '2' exits left
   for (int step = 0; step < 4; step++) {
-    utoX += 5;
-    aX = utoX - charW;
-    if (twoX > -charW) twoX -= 6;
+    autoX += 4;
+    if (fX < startX + charW) fX += 2;
+    if (fX > startX + charW) fX = startX + charW;
+    if (twoX > -charW - 4) twoX -= 10;
 
     fhOled.clearBuffer();
     if (twoX > -charW) drawBootCharAt(twoX, baseY, '2');
     drawBootCharAt(fX, baseY, 'F');
-    drawBootCharAt(aX, baseY, 'A');
-    fhOled.drawStr(utoX, baseY, "utomation");
+    fhOled.drawStr(autoX, baseY, lowerWord);
     fhOled.sendBuffer();
     delay(14);
   }
 
-  // Hit 2: Second hammer blow knocks "F" off the left side and locks "Automation"
-  const int hit2Target = startX + charW;
-  while (utoX > hit2Target || fX > -charW) {
-    if (utoX > hit2Target) {
-      utoX -= 7;
+  // --- PHASE 2C: Hit 2 — "Automation" drives smoothly to startX, knocking 'F' strictly ahead with zero overlap ---
+  while (autoX > startX || fX > -charW) {
+    if (autoX > startX) {
+      autoX -= 5;
+      if (autoX < startX) autoX = startX;
     }
-    aX = utoX - charW;
-    if (aX <= fX + charW && fX > -charW) {
-      fX -= 12;
-    }
-    if (twoX > -charW) {
-      twoX -= 12;
+    if (autoX <= fX + charW) {
+      int pushed = fX - 9;
+      int nonOverlap = autoX - charW;
+      fX = (pushed < nonOverlap) ? pushed : nonOverlap;
+    } else if (fX < startX + charW && fX > -charW) {
+      fX -= 10;
     }
 
     fhOled.clearBuffer();
-    if (twoX > -charW) drawBootCharAt(twoX, baseY, '2');
-    if (fX > -charW)   drawBootCharAt(fX, baseY, 'F');
-    fhOled.drawStr(startX, baseY, lowerWord);
+    if (fX > -charW) drawBootCharAt(fX, baseY, 'F');
+    fhOled.drawStr(autoX, baseY, lowerWord);
     fhOled.sendBuffer();
     delay(14);
   }
 
-  // --- PHASE 3: Hold "Automation" for 1 second ---
+  // --- PHASE 3: Clean hold on "Automation" ---
   fhOled.clearBuffer();
   fhOled.drawStr(startX, baseY, lowerWord);
   fhOled.sendBuffer();
-  delay(1000);
+  delay(400);
 
-  // --- PHASE 4: Alternating vertical wipe from "Automation" to "AUTOMATION" ---
-  bool isCaps[10] = {true, false, false, false, false, false, false, false, false, false};
+  // --- PHASE 4: Simultaneous all-at-once alternating vertical wipe ("Automation" -> "AUTOMATION") ---
+  const int steps = 12;
+  const int travel = 26;
+  for (int s = 0; s <= steps; s++) {
+    fhOled.clearBuffer();
+    // Anchor 'A' cleanly in column 0
+    fhOled.setMaxClipWindow();
+    drawBootCharAt(startX, baseY, 'A');
 
-  for (int i = 1; i < 10; i++) {
-    const bool fromTop = (i % 2 == 1);
-    const int steps = 10;
-    const int colX = startX + (i * charW);
-
-    for (int s = 0; s <= steps; s++) {
-      fhOled.clearBuffer();
-
-      for (int c = 0; c < 10; c++) {
-        if (c == i) continue;
-        drawBootCharAt(startX + (c * charW), baseY, isCaps[c] ? upperWord[c] : lowerWord[c]);
-      }
-
-      fhOled.setClipWindow(colX, 12, colX + charW + 2, 62);
-
-      int inY, outY;
+    // Clip vertical text band so all 9 columns swap simultaneously without bleed
+    fhOled.setClipWindow(startX + charW, 14, 128, 52);
+    const int delta = (travel * s) / steps;
+    for (int i = 1; i < 10; i++) {
+      const int colX = startX + (i * charW);
+      const bool fromTop = (i % 2 == 1);
+      int outY, inY;
       if (fromTop) {
-        inY  = 12 + ((baseY - 12) * s / steps);
-        outY = baseY + ((68 - baseY) * s / steps);
+        outY = baseY + delta;
+        inY  = (baseY - travel) + delta;
       } else {
-        inY  = 68 - ((68 - baseY) * s / steps);
-        outY = baseY - ((baseY - 10) * s / steps);
+        outY = baseY - delta;
+        inY  = (baseY + travel) - delta;
       }
-
       drawBootCharAt(colX, outY, lowerWord[i]);
       drawBootCharAt(colX, inY, upperWord[i]);
-
-      fhOled.setMaxClipWindow();
-      fhOled.sendBuffer();
-      delay(14);
     }
-    isCaps[i] = true;
+    fhOled.setMaxClipWindow();
+    fhOled.sendBuffer();
+    delay(16);
   }
 
-  // --- PHASE 5: Hold "AUTOMATION" for 2 seconds, then clear for firmware UI ---
+  // --- PHASE 5: Hold crisp "AUTOMATION", then clear into live UI ---
   fhOled.clearBuffer();
   fhOled.drawStr(startX, baseY, upperWord);
   fhOled.sendBuffer();
-  delay(2000);
+  delay(950);
 
   fhOled.setMaxClipWindow();
   fhOled.setFontRefHeightText();
@@ -1257,7 +1265,7 @@ static void drawCanPinoutView() {
   fhOled.clearBuffer();
   fhOled.setDrawColor(1);
   fhOled.setFont(u8g2_font_6x10_tf);
-  fhOled.drawStr(0, 9, "CAN BUS WIRING (J3)");
+  fhOled.drawStr(0, 9, "CANBus WIRING (J3)");
   fhOled.drawHLine(0, 11, 128);
 
   fhOled.setFont(u8g2_font_6x10_tf);
@@ -1278,7 +1286,7 @@ static void drawLiveStatusScreen(uint32_t now) {
 
   // Header bar
   String hdr = "FIELDHUB";
-  if (fhCanIsActive()) hdr = "CAN BUS";
+  if (fhCanIsActive()) hdr = "CANBus";
   else if (wifi_scan_obj.fox_hunt_target.active) hdr = "FOXHUNT";
   else if (fhPortalIsRunning()) hdr = "PORTAL";
   else if (fhWifiBridgeActive()) hdr = "WIFI BT";

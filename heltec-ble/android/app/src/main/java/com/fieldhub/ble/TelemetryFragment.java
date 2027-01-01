@@ -246,7 +246,7 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
 
         if (currentLogging.wardriveActive) {
             btnWardrive.setText("Stop Wardrive");
-            btnWardrive.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_red));
+            OledFonts.styleOledButton(btnWardrive, ctx, R.color.fh_red);
             tvWardriveStats.setText(String.format(Locale.US,
                     "Recording: %s\nUnique APs heard: %d · GPS-logged: %d · Waiting for fix: %d",
                     currentLogging.activeWardriveFile,
@@ -256,7 +256,7 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
             tvWardriveStats.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
         } else {
             btnWardrive.setText("Start Wardrive");
-            btnWardrive.setBackgroundTintList(ContextCompat.getColorStateList(ctx, R.color.fh_green));
+            OledFonts.styleOledButton(btnWardrive, ctx, R.color.fh_green);
             tvWardriveStats.setText(currentLogging.statusNote.isEmpty()
                     ? "Wardrive idle · uses Phone GPS + Heltec sniffbeacon -> WiGLE 1.4 CSV"
                     : currentLogging.statusNote);
@@ -290,7 +290,7 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         hw.append(String.format(Locale.US,
                 "Counts:  AP:%d STA:%d BT:%d IP:%d 4/4:%d Flk:%d\n",
                 s.counts.ap, s.counts.sta, s.counts.ble, s.counts.ip, s.counts.auth4, s.counts.flock));
-        hw.append("CAN Bus: ").append(s.canActive
+        hw.append("CANBus:  ").append(s.canActive
                 ? (s.canKbps + "k · " + s.counts.canIds + " IDs · " + s.counts.canFps + " fps (Pin 4/6)")
                 : "Idle (Header J3: CANH->Pin 4, CANL->Pin 6)").append('\n');
         hw.append("BT Mode: ").append(s.btTimer == 0
@@ -371,7 +371,7 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
     private LinearLayout card(Context ctx) {
         LinearLayout l = new LinearLayout(ctx);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface));
+        l.setBackgroundResource(R.drawable.bg_oled_panel);
         l.setPadding(dp(12), dp(10), dp(12), dp(12));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -384,8 +384,8 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextSize(14);
-        tv.setTypeface(null, Typeface.BOLD);
-        tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        tv.setTypeface(OledFonts.profont(ctx), Typeface.BOLD);
+        tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_oled_glow));
         tv.setPadding(0, dp(2), 0, dp(6));
         return tv;
     }
@@ -394,6 +394,7 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextSize(13);
+        tv.setTypeface(OledFonts.profont(ctx));
         tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         tv.setPadding(0, dp(2), 0, dp(4));
         return tv;
@@ -403,9 +404,10 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         EditText et = new EditText(ctx);
         et.setHint(hint);
         et.setInputType(inputType);
+        et.setTypeface(OledFonts.profont(ctx));
         et.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         et.setHintTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
-        et.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_bg));
+        et.setBackgroundResource(R.drawable.bg_oled_badge);
         et.setPadding(dp(10), dp(8), dp(10), dp(8));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -419,8 +421,7 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         MaterialButton b = new MaterialButton(ctx);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextColor(0xFFFFFFFF);
-        b.setBackgroundTintList(ContextCompat.getColorStateList(ctx, bgColorRes));
+        OledFonts.styleOledButton(b, ctx, bgColorRes);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(6);

@@ -18,7 +18,7 @@ public final class FieldProfilesManager {
                 "Flock & Tracker Sweep — Live Dual-Radio BLE+Wi-Fi Scan (No Disconnect)",
                 "Auth Handshake Watch — Passive sniffpmkid (4/4 OLED Alert)",
                 "Stealth LoRa Sentry — Blank OLED + Enable 915 MHz Sentry + Scan",
-                "CAN Bus Bench (500k) — Listen-Only Passive Monitor on Pin 4 / Pin 6"
+                "CANBus Bench (500k) — Listen-Only Passive Monitor on Pin 4 / Pin 6"
         };
         new AlertDialog.Builder(ctx)
                 .setTitle("Field Profiles (One-Tap Preset)")
@@ -60,7 +60,7 @@ public final class FieldProfilesManager {
             case 5:
                 ble.sendControl("fh can start 500 listen");
                 ble.sendControl("fh ui nav canbus 0");
-                Toast.makeText(ctx, "Profile: CAN Bus 500k Listen-Only (Pin 4 / Pin 6)", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, "Profile: CANBus 500k Listen-Only (Pin 4 / Pin 6)", Toast.LENGTH_SHORT).show();
                 break;
         }
     }

@@ -7,17 +7,25 @@
     android:background="@color/fh_bg"
     android:orientation="vertical">
 
-    <!-- Persistent Header: Connection state, Telemetry summary, and always-available STOP button -->
+    <!-- Persistent OLED Cyan Matrix Header: Custom Logo, Connection Badge, Board Toggle & STOP -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/fh_surface"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="10dp"
-        android:paddingBottom="8dp">
+        android:paddingStart="10dp"
+        android:paddingTop="7dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="7dp">
+
+        <ImageView
+            android:id="@+id/iv_app_logo"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="FIELDHUB Logo"
+            android:src="@drawable/ic_launcher_fieldhub" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -35,24 +43,26 @@
                     android:id="@+id/tv_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/app_name"
-                    android:textColor="@color/fh_text"
-                    android:textSize="16sp"
+                    android:fontFamily="@font/profont"
+                    android:text="FIELDHUB"
+                    android:textColor="@color/fh_oled_glow"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tv_conn_badge"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:background="@color/fh_surface_alt"
+                    android:layout_marginStart="6dp"
+                    android:background="@drawable/bg_oled_badge"
+                    android:fontFamily="@font/profont"
                     android:paddingStart="6dp"
                     android:paddingTop="2dp"
                     android:paddingEnd="6dp"
                     android:paddingBottom="2dp"
                     android:text="Scanning"
                     android:textColor="@color/fh_amber"
-                    android:textSize="11sp"
+                    android:textSize="10.5sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -62,42 +72,66 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
                 android:ellipsize="end"
+                android:fontFamily="@font/profont"
                 android:maxLines="1"
                 android:text="Heltec V4.3 · Waiting for BLE"
                 android:textColor="@color/fh_text_muted"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
         </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_board_mode"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="4dp"
+            android:fontFamily="@font/profont"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="SLIM"
+            android:textColor="@color/fh_primary"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            app:cornerRadius="4dp"
+            app:strokeColor="@color/fh_border" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_reconnect"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:layout_marginEnd="6dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="4dp"
+            android:fontFamily="@font/profont"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
             android:text="Scan"
             android:textColor="@color/fh_text"
-            android:textSize="12sp"
+            android:textSize="11sp"
+            app:cornerRadius="4dp"
             app:strokeColor="@color/fh_border" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btn_stop_all"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="34dp"
             android:backgroundTint="@color/fh_red"
+            android:fontFamily="@font/profont"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="@string/btn_stop"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:textSize="11sp"
+            android:textStyle="bold"
+            app:cornerRadius="4dp" />
     </LinearLayout>
 
     <View
@@ -131,6 +165,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:fontFamily="@font/profont"
                 android:maxLines="1"
                 android:text="!! FLOCK / LPRD NEARBY !!"
                 android:textColor="#FFFFFF"
@@ -142,7 +177,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:fontFamily="monospace"
+                android:fontFamily="@font/profont"
                 android:maxLines="1"
                 android:text="[BLE] 58:8E:81 · -55 dBm · Clears in 10s"
                 android:textColor="#FFF3C4"
@@ -154,6 +189,7 @@
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
+            android:fontFamily="@font/profont"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
@@ -163,154 +199,115 @@
             android:textColor="#FFFFFF"
             android:textSize="11sp"
             android:textStyle="bold"
+            app:cornerRadius="4dp"
             app:strokeColor="#FFFFFF" />
     </LinearLayout>
 
-    <!-- Live Heltec OLED Mirror Strip (right-to-left slide animation + remote controls) -->
+    <!-- Flipper-Zero-Style Interactive Heltec WiFi LoRa 32 V4.3 R2 Hardware Board + Live OLED -->
     <LinearLayout
-        android:id="@+id/oled_mirror_bar"
+        android:id="@+id/heltec_board_dock"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/fh_terminal_bg"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="10dp"
-        android:paddingTop="5dp"
-        android:paddingEnd="8dp"
-        android:paddingBottom="5dp">
+        android:background="@color/fh_bg"
+        android:orientation="vertical"
+        android:paddingTop="2dp"
+        android:paddingBottom="3dp">
 
-        <FrameLayout
-            android:id="@+id/oled_slide_clip"
-            android:layout_width="0dp"
+        <com.fieldhub.ble.HeltecBoardView
+            android:id="@+id/heltec_board_view"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <!-- Tactile Remote Mirror Strip synced 1:1 with the Heltec PRG button & OLED -->
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:clipChildren="true"
-            android:clipToPadding="true">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="2dp">
 
-            <LinearLayout
-                android:id="@+id/oled_card_slot"
-                android:layout_width="match_parent"
+            <TextView
+                android:id="@+id/tv_oled_path"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="@font/profont"
+                android:maxLines="1"
+                android:text="OLED · Swipe board or tap &lt; OK &gt;"
+                android:textColor="@color/fh_text_muted"
+                android:textSize="10.5sp" />
 
-                <!-- Vertical Icon + Label matching physical SSD1306 OLED -->
-                <LinearLayout
-                    android:layout_width="74dp"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_horizontal"
-                    android:orientation="vertical"
-                    android:paddingEnd="6dp">
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_oled_prev"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="32dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="3dp"
+                android:fontFamily="@font/profont"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="&lt;"
+                android:textColor="@color/fh_primary"
+                android:textSize="12sp"
+                app:cornerRadius="3dp"
+                app:strokeColor="@color/fh_border" />
 
-                    <ImageView
-                        android:id="@+id/iv_oled_icon"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
-                        android:contentDescription="OLED Icon"
-                        android:src="@drawable/ic_fh_wardriver"
-                        app:tint="@color/fh_primary" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_oled_ok"
+                android:layout_width="38dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="3dp"
+                android:backgroundTint="@color/fh_primary"
+                android:fontFamily="@font/profont"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="OK"
+                android:textColor="@color/fh_on_cyan"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                app:cornerRadius="3dp" />
 
-                    <TextView
-                        android:id="@+id/tv_oled_item"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:gravity="center"
-                        android:maxLines="1"
-                        android:text="WarDriver"
-                        android:textColor="@color/fh_text"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_oled_next"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="32dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="3dp"
+                android:fontFamily="@font/profont"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="&gt;"
+                android:textColor="@color/fh_primary"
+                android:textSize="12sp"
+                app:cornerRadius="3dp"
+                app:strokeColor="@color/fh_border" />
 
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:id="@+id/tv_oled_path"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="OLED · Main Menu (1/8)"
-                        android:textColor="@color/fh_primary"
-                        android:textSize="10sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tv_oled_sub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:ellipsize="end"
-                        android:maxLines="1"
-                        android:text="Tap:Next Hold:Open"
-                        android:textColor="@color/fh_text_muted"
-                        android:textSize="11sp" />
-                </LinearLayout>
-            </LinearLayout>
-        </FrameLayout>
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_oled_prev"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="32dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="3dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:padding="0dp"
-            android:text="&lt;"
-            android:textColor="@color/fh_text"
-            android:textSize="12sp"
-            app:strokeColor="@color/fh_border" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_oled_ok"
-            android:layout_width="38dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="3dp"
-            android:backgroundTint="@color/fh_primary"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:padding="0dp"
-            android:text="OK"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:textStyle="bold" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_oled_next"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="32dp"
-            android:layout_height="30dp"
-            android:layout_marginEnd="3dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:padding="0dp"
-            android:text="&gt;"
-            android:textColor="@color/fh_text"
-            android:textSize="12sp"
-            app:strokeColor="@color/fh_border" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btn_oled_back"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="34dp"
-            android:layout_height="30dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:padding="0dp"
-            android:text="↩"
-            android:textColor="@color/fh_amber"
-            android:textSize="12sp"
-            app:strokeColor="@color/fh_border" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_oled_back"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="32dp"
+                android:layout_height="26dp"
+                android:fontFamily="@font/profont"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:padding="0dp"
+                android:text="↩"
+                android:textColor="@color/fh_amber"
+                android:textSize="12sp"
+                app:cornerRadius="3dp"
+                app:strokeColor="@color/fh_border" />
+        </LinearLayout>
     </LinearLayout>
 
     <View
@@ -334,8 +331,9 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/fh_surface"
-        app:itemIconTint="@color/fh_text"
-        app:itemTextColor="@color/fh_text"
+        app:itemActiveIndicatorStyle="@null"
+        app:itemIconTint="@color/nav_item_tint"
+        app:itemTextColor="@color/nav_item_tint"
         app:labelVisibilityMode="labeled"
         app:menu="@menu/bottom_nav" />
 </LinearLayout>

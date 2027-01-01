@@ -14,6 +14,7 @@ struct CanIdSlot {
   uint8_t data[8] = {};
   uint32_t count = 0;
   uint32_t lastMs = 0;
+  uint32_t dtMs = 0;
 };
 
 static bool canActive = false;
@@ -97,6 +98,7 @@ static void recordCanFrame(const twai_message_t& msg) {
     }
   }
   CanIdSlot& slot = canSlots[target];
+  slot.dtMs = (slot.count > 0 && now >= slot.lastMs) ? (now - slot.lastMs) : 0;
   slot.id = msg.identifier;
   slot.ext = ext;
   slot.dlc = msg.data_length_code > 8 ? 8 : msg.data_length_code;
@@ -249,7 +251,7 @@ void fhCanService() {
   }
 
   // Emit periodic telemetry to Android
-  if (now - canLastEmitMs >= 1200) {
+  if (now - canLastEmitMs >= 700) {
     canLastEmitMs = now;
     fhCanEmitJson();
   }
@@ -288,7 +290,7 @@ void fhCanSetFilter(const String& hexOrClear) {
 void fhCanEmitJson() {
   if (!canTransportLinked()) return;
 
-  // Sort indices by most recent lastMs descending and take up to 10
+  // Sort indices by most recent lastMs descending and take up to 16
   int order[FH_CAN_MAX_IDS];
   int cnt = 0;
   for (int i = 0; i < canSlotCount; i++) {
@@ -319,14 +321,15 @@ void fhCanEmitJson() {
        ",\"throttle\":" + String(obdThrottlePct) +
        ",\"load\":" + String(obdLoadPct) + "}";
   j += ",\"ids\":[";
-  int limit = cnt > 10 ? 10 : cnt;
+  int limit = cnt > 16 ? 16 : cnt;
   for (int k = 0; k < limit; k++) {
     const CanIdSlot& s = canSlots[order[k]];
     j += String(k ? "," : "") + "{\"id\":" + jsonStr(formatCanIdHex(s.id, s.ext)) +
          ",\"ext\":" + String(s.ext ? "true" : "false") +
          ",\"dlc\":" + String(s.dlc) +
          ",\"data\":" + jsonStr(formatDataHex(s.data, s.dlc, true)) +
-         ",\"cnt\":" + String(s.count) + "}";
+         ",\"cnt\":" + String(s.count) +
+         ",\"dt\":" + String(s.dtMs) + "}";
   }
   j += "]}";
   cliIO.sendCtrlLine(j);

@@ -2,11 +2,19 @@
 <resources>
     <style name="Theme.Fieldhub" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">@color/fh_primary</item>
-        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorOnPrimary">@color/fh_on_cyan</item>
+        <item name="colorSecondary">@color/fh_green</item>
+        <item name="colorOnSecondary">@color/fh_on_cyan</item>
         <item name="colorSurface">@color/fh_surface</item>
         <item name="colorOnSurface">@color/fh_text</item>
+        <item name="colorSurfaceVariant">@color/fh_surface_alt</item>
+        <item name="colorOutline">@color/fh_border</item>
         <item name="android:windowBackground">@color/fh_bg</item>
-        <item name="android:statusBarColor">@color/fh_surface</item>
+        <item name="android:statusBarColor">@color/fh_bg</item>
         <item name="android:navigationBarColor">@color/fh_surface</item>
+        <item name="android:fontFamily">@font/profont</item>
+        <item name="fontFamily">@font/profont</item>
+        <item name="android:textColorPrimary">@color/fh_text</item>
+        <item name="android:textColorSecondary">@color/fh_text_muted</item>
     </style>
 </resources>

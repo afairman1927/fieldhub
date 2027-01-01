@@ -45,7 +45,7 @@ extern LinkedList<IPAddress>* ipList;
 extern LinkedList<ProbeReqSsid>* probe_req_ssids;
 
 static constexpr int FH_MACRO_SLOTS = 6;
-static const char* FH_FW_VERSION = "v3.0.1";
+static const char* FH_FW_VERSION = "v3.1.1";
 
 CliIO cliIO;
 

@@ -469,11 +469,11 @@ public final class LocalCaptureLogger {
             lf.size = f.length();
             lf.lastModifiedMs = f.lastModified();
             String low = lf.name.toLowerCase(Locale.US);
-            if (low.endsWith(".csv") || low.startsWith("wardrive_")) lf.kind = "wardrive";
+            if (low.startsWith("canbus_") || low.startsWith("can_") || low.startsWith("scan_can")) lf.kind = "can";
+            else if (low.endsWith(".csv") || low.startsWith("wardrive_")) lf.kind = "wardrive";
             else if (low.endsWith(".json")) lf.kind = "json";
             else if (low.endsWith(".pcap")) lf.kind = "pcap";
             else if (low.endsWith(".kml") || low.endsWith(".gpx") || low.endsWith(".zip")) lf.kind = "export";
-            else if (low.startsWith("scan_can") || low.startsWith("can_")) lf.kind = "can";
             else lf.kind = "scan";
             result.add(lf);
         }
