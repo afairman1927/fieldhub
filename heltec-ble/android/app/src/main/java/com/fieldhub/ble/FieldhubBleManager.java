@@ -44,7 +44,7 @@ public final class FieldhubBleManager {
     public static final UUID DATA_UUID    = UUID.fromString("7f1d0005-5b7a-4c2e-9a3e-2f6c1d8a4b10");
     public static final UUID CCCD_UUID    = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
-    public enum ConnState { IDLE, SCANNING, CONNECTING, CONNECTED, BT_PAUSED, ERROR }
+    public enum ConnState { IDLE, SCANNING, CONNECTING, CONNECTED, WIFI_BRIDGE, BT_PAUSED, ERROR }
 
     public interface Listener {
         default void onConnectionChanged(ConnState state, String detail) {}
@@ -60,6 +60,12 @@ public final class FieldhubBleManager {
         default void onUiSynced(FieldhubModels.UiSyncState uiState) {}
         default void onPortalsUpdated(FieldhubModels.PortalState portals) {}
         default void onTargetsUpdated(FieldhubModels.TargetInventory targets) {}
+        default void onScanResultsUpdated(FieldhubModels.ScanResults results) {}
+        default void onFoxHuntUpdated(FieldhubModels.FoxHuntState fox) {}
+        default void onCanUpdated(FieldhubModels.CanState can) {}
+        default void onWatchlistUpdated(FieldhubModels.WatchlistState watchlist) {}
+        default void onAlertEvent(FieldhubModels.AlertEvent alert) {}
+        default void onBtCountdownTick(int remainingSec) {}
         default void onOuiLookupResult(FieldhubModels.OuiLookupResult result) {}
         default void onRemoteWardriveRequested(boolean start) {}
         default void onToast(String message) {}
@@ -84,6 +90,7 @@ public final class FieldhubBleManager {
 
     private final PhoneLocationManager phoneLocation;
     private final LocalCaptureLogger localLogger;
+    private final WifiBridgeTransport wifiBridge;
 
     private final ArrayDeque<Runnable> gattQueue = new ArrayDeque<>();
     private boolean gattBusy = false;
@@ -102,6 +109,25 @@ public final class FieldhubBleManager {
     private String connDetail = "Idle";
     private long btPauseUntilMs = 0;
 
+    private final Runnable btCountdownTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (connState != ConnState.BT_PAUSED) return;
+            long remMs = btPauseUntilMs - System.currentTimeMillis();
+            if (remMs > 0) {
+                int sec = (int) Math.max(1, (remMs + 999) / 1000);
+                setConnState(ConnState.BT_PAUSED, "BT scan running (" + sec + "s left) · BLE auto-reconnect");
+                for (Listener l : listeners) l.onBtCountdownTick(sec);
+                ui.postDelayed(this, 1000);
+            } else {
+                for (Listener l : listeners) l.onBtCountdownTick(0);
+                if (wantConnected && gatt == null && !scanning && !wifiBridge.isActive()) {
+                    startScan();
+                }
+            }
+        }
+    };
+
     private final StringBuilder consoleBuf = new StringBuilder();
     private final StringBuilder consoleLineAccum = new StringBuilder();
     private final StringBuilder ctrlAccum = new StringBuilder();
@@ -113,6 +139,10 @@ public final class FieldhubBleManager {
     private FieldhubModels.UiSyncState latestUi = new FieldhubModels.UiSyncState();
     private FieldhubModels.PortalState latestPortals = new FieldhubModels.PortalState();
     private FieldhubModels.TargetInventory latestTargets = new FieldhubModels.TargetInventory();
+    private FieldhubModels.ScanResults latestScanResults = new FieldhubModels.ScanResults();
+    private FieldhubModels.FoxHuntState latestFoxHunt = new FieldhubModels.FoxHuntState();
+    private FieldhubModels.CanState latestCan = new FieldhubModels.CanState();
+    private FieldhubModels.WatchlistState latestWatchlist = new FieldhubModels.WatchlistState();
     private final FieldhubModels.DownloadProgress dlProgress = new FieldhubModels.DownloadProgress();
 
     // Phone GPS manual keep-alive flag
@@ -136,6 +166,37 @@ public final class FieldhubBleManager {
         this.appContext = appContext;
         this.phoneLocation = new PhoneLocationManager(appContext);
         this.localLogger = new LocalCaptureLogger(appContext);
+        this.wifiBridge = new WifiBridgeTransport(appContext, new WifiBridgeTransport.Callback() {
+            @Override
+            public void onWifiBridgeConnected(String ssid) {
+                ui.removeCallbacks(btCountdownTicker);
+                setConnState(ConnState.WIFI_BRIDGE, "WiFi BT Bridge: " + ssid + " (live)");
+                appendConsole("[APP] Connected via Heltec SoftAP Wi-Fi bridge (" + ssid + ")\n");
+                sendControl("fh status");
+                sendControl("fh results");
+                sendControl("fh ui sync");
+            }
+
+            @Override
+            public void onWifiBridgeLine(String line) {
+                if (line.startsWith("@FH:")) {
+                    handleCtrlLine(line);
+                } else {
+                    appendConsole(line + "\n");
+                    feedConsoleLinesToLogger(line + "\n");
+                }
+            }
+
+            @Override
+            public void onWifiBridgeDisconnected(String reason) {
+                appendConsole("[APP] " + reason + " · returning to BLE\n");
+                if (wantConnected && gatt == null) {
+                    setConnState(ConnState.SCANNING, "Re-linking Heltec BLE...");
+                    ui.removeCallbacks(rescanRunnable);
+                    ui.postDelayed(rescanRunnable, 1000);
+                }
+            }
+        });
 
         this.phoneLocation.addListener(gps -> {
             for (Listener l : listeners) l.onPhoneGpsUpdated(gps);
@@ -145,6 +206,10 @@ public final class FieldhubBleManager {
 
     public PhoneLocationManager getPhoneLocation() { return phoneLocation; }
     public LocalCaptureLogger getLocalLogger() { return localLogger; }
+
+    public boolean isLinked() {
+        return connState == ConnState.CONNECTED || connState == ConnState.WIFI_BRIDGE;
+    }
 
     public void addListener(Listener l) {
         listeners.addIfAbsent(l);
@@ -161,6 +226,10 @@ public final class FieldhubBleManager {
         l.onUiSynced(latestUi);
         l.onPortalsUpdated(latestPortals);
         l.onTargetsUpdated(latestTargets);
+        l.onScanResultsUpdated(latestScanResults);
+        l.onFoxHuntUpdated(latestFoxHunt);
+        l.onCanUpdated(latestCan);
+        l.onWatchlistUpdated(latestWatchlist);
     }
 
     public void removeListener(Listener l) {
@@ -175,6 +244,10 @@ public final class FieldhubBleManager {
     public FieldhubModels.UiSyncState getLatestUi() { return latestUi; }
     public FieldhubModels.PortalState getLatestPortals() { return latestPortals; }
     public FieldhubModels.TargetInventory getLatestTargets() { return latestTargets; }
+    public FieldhubModels.ScanResults getLatestScanResults() { return latestScanResults; }
+    public FieldhubModels.FoxHuntState getLatestFoxHunt() { return latestFoxHunt; }
+    public FieldhubModels.CanState getLatestCan() { return latestCan; }
+    public FieldhubModels.WatchlistState getLatestWatchlist() { return latestWatchlist; }
     public String getConsoleText() { return consoleBuf.toString(); }
 
     public void clearConsole() {
@@ -192,28 +265,28 @@ public final class FieldhubBleManager {
     }
 
     public void sendUiNav(String catId, int subIdx) {
-        if (connState != ConnState.CONNECTED || catId == null || catId.isEmpty()) return;
+        if (!isLinked() || catId == null || catId.isEmpty()) return;
         if (subIdx >= 0) sendControl("fh ui nav " + catId + " " + subIdx);
         else sendControl("fh ui nav " + catId);
     }
 
     public void sendUiStep(int delta) {
-        if (connState != ConnState.CONNECTED) return;
+        if (!isLinked()) return;
         sendControl("fh ui step " + (delta >= 0 ? "1" : "-1"));
     }
 
     public void sendUiSelect() {
-        if (connState != ConnState.CONNECTED) return;
+        if (!isLinked()) return;
         sendControl("fh ui select");
     }
 
     public void sendUiBack() {
-        if (connState != ConnState.CONNECTED) return;
+        if (!isLinked()) return;
         sendControl("fh ui back");
     }
 
     public void sendUiToast(String text) {
-        if (connState != ConnState.CONNECTED || text == null || text.trim().isEmpty()) return;
+        if (!isLinked() || text == null || text.trim().isEmpty()) return;
         String clean = text.trim().replace("\n", " ").replace("\r", "");
         if (clean.length() > 21) clean = clean.substring(0, 21);
         sendControl("fh ui toast " + clean);
@@ -344,10 +417,12 @@ public final class FieldhubBleManager {
             notifyToast(scanSummary);
         }
 
-        if (connState == ConnState.CONNECTED) {
+        if (isLinked()) {
             if (wasWardrive) sendControl("fh ui wd 0");
             sendControl("fh stop");
-            if (activePacketCapture) {
+            if (connState == ConnState.WIFI_BRIDGE) {
+                ui.postDelayed(() -> wifiBridge.disconnect("BT scan stopped"), 220);
+            } else if (activePacketCapture) {
                 activePacketCapture = false;
                 if (localLogger.isPhoneOnlyMode()) {
                     ui.postDelayed(() -> {
@@ -368,6 +443,7 @@ public final class FieldhubBleManager {
             }
         } else {
             activePacketCapture = false;
+            if (wifiBridge.isActive()) wifiBridge.disconnect("Stopped");
         }
 
         notifyLoggingState();
@@ -376,12 +452,14 @@ public final class FieldhubBleManager {
 
     public void start() {
         wantConnected = true;
-        if (gatt == null && !scanning) startScan();
+        if (gatt == null && !scanning && !wifiBridge.isActive()) startScan();
     }
 
     public void forceReconnect() {
         wantConnected = true;
         btPauseUntilMs = 0;
+        ui.removeCallbacks(btCountdownTicker);
+        wifiBridge.disconnectSilent();
         disconnectInternal(false);
         startScan();
     }
@@ -389,6 +467,8 @@ public final class FieldhubBleManager {
     public void stop() {
         wantConnected = false;
         ui.removeCallbacks(rescanRunnable);
+        ui.removeCallbacks(btCountdownTicker);
+        wifiBridge.disconnectSilent();
         stopScan();
         disconnectInternal(false);
         setConnState(ConnState.IDLE, "Disconnected");
@@ -397,7 +477,7 @@ public final class FieldhubBleManager {
     private final Runnable rescanRunnable = this::startScan;
 
     private void startScan() {
-        if (!wantConnected || scanning || gatt != null) return;
+        if (!wantConnected || scanning || gatt != null || wifiBridge.isActive()) return;
         BluetoothManager bm = appContext.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
         if (adapter == null || !adapter.isEnabled()) {
@@ -420,8 +500,10 @@ public final class FieldhubBleManager {
         scanner.startScan(Collections.singletonList(filter), settings, scanCallback);
         scanning = true;
         if (btPauseUntilMs > System.currentTimeMillis()) {
-            long rem = Math.max(1, (btPauseUntilMs - System.currentTimeMillis()) / 1000);
-            setConnState(ConnState.BT_PAUSED, "BT scan active (~" + rem + "s) · waiting to reconnect");
+            int rem = (int) Math.max(1, (btPauseUntilMs - System.currentTimeMillis() + 999) / 1000);
+            setConnState(ConnState.BT_PAUSED, "BT scan running (" + rem + "s left) · BLE auto-reconnect");
+            ui.removeCallbacks(btCountdownTicker);
+            ui.postDelayed(btCountdownTicker, 1000);
         } else {
             setConnState(ConnState.SCANNING, "Looking for FIELDHUB...");
         }
@@ -438,7 +520,7 @@ public final class FieldhubBleManager {
         @Override
         public void onScanResult(int callbackType, ScanResult result) {
             ui.post(() -> {
-                if (gatt != null || !wantConnected) return;
+                if (gatt != null || !wantConnected || wifiBridge.isActive()) return;
                 stopScan();
                 setConnState(ConnState.CONNECTING, "Connecting to " +
                         (result.getDevice().getName() != null ? result.getDevice().getName() : "FIELDHUB") + "...");
@@ -452,7 +534,7 @@ public final class FieldhubBleManager {
             ui.post(() -> {
                 scanning = false;
                 setConnState(ConnState.ERROR, "BLE scan failed (" + errorCode + ")");
-                if (wantConnected) {
+                if (wantConnected && !wifiBridge.isActive()) {
                     ui.removeCallbacks(rescanRunnable);
                     ui.postDelayed(rescanRunnable, 3000);
                 }
@@ -477,10 +559,16 @@ public final class FieldhubBleManager {
             gatt = null;
         }
         cmdChar = null;
+        if (wifiBridge.isActive()) {
+            // Wi-Fi BT bridge is handling transport right now; don't overwrite state or restart BLE scan yet
+            return;
+        }
         if (scheduleRetry && wantConnected) {
             if (btPauseUntilMs > System.currentTimeMillis()) {
-                long rem = Math.max(1, (btPauseUntilMs - System.currentTimeMillis()) / 1000);
-                setConnState(ConnState.BT_PAUSED, "BT scan running (~" + rem + "s) · auto-reconnecting");
+                int rem = (int) Math.max(1, (btPauseUntilMs - System.currentTimeMillis() + 999) / 1000);
+                setConnState(ConnState.BT_PAUSED, "BT scan running (" + rem + "s left) · BLE auto-reconnect");
+                ui.removeCallbacks(btCountdownTicker);
+                ui.postDelayed(btCountdownTicker, 1000);
             } else {
                 setConnState(ConnState.SCANNING, "Disconnected · retrying...");
             }
@@ -509,7 +597,6 @@ public final class FieldhubBleManager {
         }
 
         if (isPacketCaptureCommand(verb)) {
-            // High-bandwidth packet captures temporarily use Heltec RAM buffer -> PCAP -> auto-pull to phone.
             snapshotRemoteFiles();
             activePacketCapture = true;
             if (localLogger.isPhoneOnlyMode()) {
@@ -518,7 +605,6 @@ public final class FieldhubBleManager {
             localLogger.startScanSession(verb);
             notifyLoggingState();
         } else if (isNetworkScanCommand(verb)) {
-            // Standard network scans log 100% locally on the phone (Heltec SavePCAP stays disabled).
             if (localLogger.isPhoneOnlyMode()) {
                 sendRawLine("settings -s SavePCAP disable");
             }
@@ -565,12 +651,26 @@ public final class FieldhubBleManager {
     public void sendControl(String fhCmd) {
         if (fhCmd == null || fhCmd.trim().isEmpty()) return;
         String line = fhCmd.trim();
+        String low = line.toLowerCase(Locale.US);
+        if (low.startsWith("fh can start") || low.startsWith("fh can obd")) {
+            localLogger.startScanSession("can");
+            notifyLoggingState();
+        } else if (low.startsWith("fh can stop")) {
+            String sum = localLogger.stopScanSession();
+            if (!sum.isEmpty()) appendConsole("[APP] " + sum + "\n");
+            notifyLoggingState();
+            refreshLocalFiles();
+        }
         if (!line.startsWith("@fh ") && !line.startsWith("fh ")) line = "@fh " + line;
         sendRawLine(line);
     }
 
     private void sendRawLine(String line) {
         ui.post(() -> {
+            if (connState == ConnState.WIFI_BRIDGE && wifiBridge.isConnected()) {
+                wifiBridge.sendLine(line);
+                return;
+            }
             if (gatt == null || cmdChar == null || connState != ConnState.CONNECTED) {
                 notifyToast("Not connected to FIELDHUB");
                 return;
@@ -707,6 +807,9 @@ public final class FieldhubBleManager {
                     sendControl("fh macros");
                     sendControl("fh portals");
                     sendControl("fh targets");
+                    sendControl("fh results");
+                    sendControl("fh watchlist");
+                    sendControl("fh can status");
                     sendControl("fh ui sync");
                 });
             });
@@ -894,6 +997,18 @@ public final class FieldhubBleManager {
             } else if (line.startsWith("@FH:TARGETS:")) {
                 latestTargets = FieldhubModels.TargetInventory.fromJson(new JSONObject(line.substring(12)));
                 for (Listener l : listeners) l.onTargetsUpdated(latestTargets);
+            } else if (line.startsWith("@FH:SCAN_RESULTS:")) {
+                latestScanResults = FieldhubModels.ScanResults.fromJson(new JSONObject(line.substring(17)));
+                for (Listener l : listeners) l.onScanResultsUpdated(latestScanResults);
+            } else if (line.startsWith("@FH:FOXHUNT:")) {
+                latestFoxHunt = FieldhubModels.FoxHuntState.fromJson(new JSONObject(line.substring(12)));
+                for (Listener l : listeners) l.onFoxHuntUpdated(latestFoxHunt);
+            } else if (line.startsWith("@FH:CAN:")) {
+                latestCan = FieldhubModels.CanState.fromJson(new JSONObject(line.substring(8)));
+                for (Listener l : listeners) l.onCanUpdated(latestCan);
+            } else if (line.startsWith("@FH:WATCHLIST:")) {
+                latestWatchlist = FieldhubModels.WatchlistState.fromJson(new JSONObject(line.substring(14)));
+                for (Listener l : listeners) l.onWatchlistUpdated(latestWatchlist);
             } else if (line.startsWith("@FH:OUI:")) {
                 FieldhubModels.OuiLookupResult res =
                         FieldhubModels.OuiLookupResult.fromJson(new JSONObject(line.substring(8)));
@@ -902,12 +1017,53 @@ public final class FieldhubBleManager {
                 JSONObject o = new JSONObject(line.substring(10));
                 String evType = o.optString("type", "");
                 if ("bt_pause".equals(evType)) {
-                    int timeout = o.optInt("timeout", 45);
+                    int timeout = o.optInt("timeout", 60);
                     if (timeout > 0) {
                         btPauseUntilMs = System.currentTimeMillis() + timeout * 1000L;
                     }
-                    setConnState(ConnState.BT_PAUSED, "BT scan started (" +
-                            (timeout > 0 ? (timeout + "s auto-resume") : "hold PRG 5s to resume") + ")");
+                    setConnState(ConnState.BT_PAUSED, "BT scan running (" +
+                            (timeout > 0 ? (timeout + "s left) · BLE auto-reconnect") : "hold PRG 5s to resume)"));
+                    if (timeout > 0) {
+                        for (Listener l : listeners) l.onBtCountdownTick(timeout);
+                        ui.removeCallbacks(btCountdownTicker);
+                        ui.postDelayed(btCountdownTicker, 1000);
+                    }
+                } else if ("wifi_bridge".equals(evType)) {
+                    String ssid = o.optString("ssid", "");
+                    String pass = o.optString("pass", "");
+                    String ip = o.optString("ip", "192.168.4.1");
+                    int port = o.optInt("port", 7337);
+                    appendConsole("[APP] Long/untimed BT scan -> joining Heltec SoftAP " + ssid + "...\n");
+                    setConnState(ConnState.CONNECTING, "Joining Wi-Fi BT Bridge (" + ssid + ")...");
+                    wifiBridge.connect(ssid, pass, ip, port);
+                } else if ("wifi_bridge_end".equals(evType)) {
+                    wifiBridge.disconnect("Heltec returning to BLE");
+                } else if ("auth_4of4".equals(evType)) {
+                    String ssid = o.optString("ssid", "AP");
+                    String bssid = o.optString("bssid", "");
+                    int total = o.optInt("total", 1);
+                    FieldhubModels.AlertEvent ae = new FieldhubModels.AlertEvent();
+                    ae.type = "auth_4of4";
+                    ae.title = "4/4 AUTH CAPTURED! (#" + total + ")";
+                    ae.detail = ssid + (bssid.isEmpty() ? "" : (" · " + bssid));
+                    for (Listener l : listeners) l.onAlertEvent(ae);
+                } else if ("watch_hit".equals(evType)) {
+                    String cat = o.optString("cat", "WATCH");
+                    String key = o.optString("key", "");
+                    String detail = o.optString("detail", "");
+                    FieldhubModels.AlertEvent ae = new FieldhubModels.AlertEvent();
+                    ae.type = "watch_hit";
+                    ae.title = "[" + cat + "] " + key;
+                    ae.detail = detail;
+                    for (Listener l : listeners) l.onAlertEvent(ae);
+                } else if ("low_bat".equals(evType)) {
+                    int pct = o.optInt("pct", 0);
+                    int mv = o.optInt("mv", 0);
+                    FieldhubModels.AlertEvent ae = new FieldhubModels.AlertEvent();
+                    ae.type = "low_bat";
+                    ae.title = "LOW BATTERY SAFE FLUSH (" + pct + "%)";
+                    ae.detail = String.format(Locale.US, "%.2fV — Active captures flushed safely", mv / 1000.0);
+                    for (Listener l : listeners) l.onAlertEvent(ae);
                 } else if ("wd_start".equals(evType)) {
                     for (Listener l : listeners) l.onRemoteWardriveRequested(true);
                 } else if ("wd_stop".equals(evType)) {

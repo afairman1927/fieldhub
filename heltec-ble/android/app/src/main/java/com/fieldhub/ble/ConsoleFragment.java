@@ -7,6 +7,9 @@ import android.content.Context;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -41,17 +44,17 @@ import java.util.Locale;
 public class ConsoleFragment extends Fragment implements FieldhubBleManager.Listener {
 
     private static final String[] CAT_IDS = {
-            "wardriver", "wifi", "bluetooth", "portals", "macs", "macros"
+            "wardriver", "wifi", "bluetooth", "portals", "macs", "macros", "canbus"
     };
     private static final String[] CAT_LABELS = {
-            "WarDriver", "WiFi", "Bluetooth", "Portals", "MACs", "Macros"
+            "WarDriver", "WiFi", "Bluetooth", "Portals", "MACs", "Macros", "CAN Bus"
     };
     private static final String[] CAT_ICONS = {
-            "wardriver", "wifi", "bluetooth", "portal", "mac", "macro"
+            "wardriver", "wifi", "bluetooth", "portal", "mac", "macro", "canbus"
     };
 
     private static final String[] WIFI_CMDS = {
-            "scanall", "scanap", "sniffbeacon", "sniffprobe", "sniffraw",
+            "scanall", "scanap", "sniffbeacon", "sniffprobe", "sniffpmkid", "sniffraw",
             "sniffpinescan", "sniffmultissid", "mactrack", "packetcount", "recon wifi"
     };
     private static final String[] BT_CMDS = {
@@ -60,7 +63,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
             "sniffskim", "remoteid scan", "recon ble"
     };
     private static final String[] INFO_CMDS = {
-            "list -a", "list -c", "list -s", "list -b", "list -t", "list -f",
+            "list -a", "list -c", "list -s", "list -b", "list -i", "list -t", "list -f",
             "remoteid list", "recon status", "csimotion status", "info", "help"
     };
 
@@ -71,6 +74,19 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private LinearLayout catCarouselRow;
     private final List<LinearLayout> catPills = new ArrayList<>();
     private FrameLayout deckContainer;
+
+    // Live Haptic Foxhunt bar & Target-only console filter banner
+    private LinearLayout foxBar;
+    private TextView tvFoxTitle;
+    private ProgressBar pbFoxRssi;
+    private boolean foxHapticOn = true;
+    private long lastFoxBuzzMs = 0;
+
+    private LinearLayout filterBanner;
+    private TextView tvFilterLabel;
+    private String consoleFilterToken = "";
+    private String lastRawConsoleText = "";
+    private MaterialButton btnResults;
 
     // Shared console views
     private TextView tvLog;
@@ -84,12 +100,16 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private FieldhubModels.PhoneGpsState latestPhoneGps = new FieldhubModels.PhoneGpsState();
     private FieldhubModels.PortalState latestPortals = new FieldhubModels.PortalState();
     private FieldhubModels.TargetInventory latestTargets = new FieldhubModels.TargetInventory();
+    private FieldhubModels.ScanResults latestScanResults = new FieldhubModels.ScanResults();
+    private FieldhubModels.FoxHuntState latestFoxHunt = new FieldhubModels.FoxHuntState();
+    private FieldhubModels.CanState latestCan = new FieldhubModels.CanState();
     private List<FieldhubModels.MacroSlot> latestMacros = new ArrayList<>();
     private FieldhubModels.OuiLookupResult lastOuiLookup = null;
 
     // Dynamic subviews inside active deck (rebuilt on category change or updated in-place)
     private TextView tvWardriveBanner;
     private MaterialButton btnWardriveToggle;
+    private LinearLayout chChartBox;
     private TextView tvBtTimer;
     private TextView tvPortalStatus;
     private EditText etPortalAp;
@@ -99,6 +119,11 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private TextView tvOuiResult;
     private LinearLayout macListBox;
     private LinearLayout macroListBox;
+    private TextView tvCanStatus;
+    private TextView tvCanObd;
+    private LinearLayout canIdsBox;
+    private TextView tvCanPage;
+    private int canPageIdx = 0;
 
     private ActivityResultLauncher<String[]> portalHtmlPicker;
     private ActivityResultLauncher<String[]> ouiCsvPicker;
@@ -164,23 +189,90 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         deckContainer.setClipToPadding(true);
         LinearLayout.LayoutParams deckLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        deckLp.bottomMargin = dp(6);
+        deckLp.bottomMargin = dp(5);
         root.addView(deckContainer, deckLp);
 
-        // 3. Compact Console Toolbar
+        // 2b. Live Haptic Geiger-Counter Foxhunt Bar (auto-shown while Foxhunt runs)
+        foxBar = new LinearLayout(ctx);
+        foxBar.setOrientation(LinearLayout.VERTICAL);
+        foxBar.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface_alt));
+        foxBar.setPadding(dp(8), dp(5), dp(8), dp(5));
+        foxBar.setVisibility(View.GONE);
+        LinearLayout foxTop = new LinearLayout(ctx);
+        foxTop.setOrientation(LinearLayout.HORIZONTAL);
+        foxTop.setGravity(Gravity.CENTER_VERTICAL);
+        tvFoxTitle = new TextView(ctx);
+        tvFoxTitle.setTextSize(11.5f);
+        tvFoxTitle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvFoxTitle.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
+        foxTop.addView(tvFoxTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        CheckBox cbHaptic = new CheckBox(ctx);
+        cbHaptic.setText("Haptic");
+        cbHaptic.setChecked(true);
+        cbHaptic.setTextSize(10.5f);
+        cbHaptic.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        cbHaptic.setOnCheckedChangeListener((b, ch) -> foxHapticOn = ch);
+        foxTop.addView(cbHaptic);
+        foxBar.addView(foxTop);
+        pbFoxRssi = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
+        pbFoxRssi.setMax(100);
+        foxBar.addView(pbFoxRssi, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+        LinearLayout.LayoutParams foxLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        foxLp.bottomMargin = dp(4);
+        root.addView(foxBar, foxLp);
+
+        // 2c. Focused Target-Only Console Filter Banner
+        filterBanner = new LinearLayout(ctx);
+        filterBanner.setOrientation(LinearLayout.HORIZONTAL);
+        filterBanner.setGravity(Gravity.CENTER_VERTICAL);
+        filterBanner.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_primary_dark));
+        filterBanner.setPadding(dp(8), dp(3), dp(6), dp(3));
+        filterBanner.setVisibility(View.GONE);
+        tvFilterLabel = new TextView(ctx);
+        tvFilterLabel.setTextSize(11);
+        tvFilterLabel.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvFilterLabel.setTextColor(0xFFFFFFFF);
+        filterBanner.addView(tvFilterLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        MaterialButton btnClearFlt = smallBtn(ctx, "Show All", R.color.fh_surface_alt);
+        btnClearFlt.setOnClickListener(v -> applyConsoleFilter("", ""));
+        filterBanner.addView(btnClearFlt);
+        LinearLayout.LayoutParams fltLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fltLp.bottomMargin = dp(4);
+        root.addView(filterBanner, fltLp);
+
+        // 3. Compact Scrollable Console Toolbar (Results, Help, Profiles, Tools, Clear, Copy, Scroll)
+        HorizontalScrollView barScroll = new HorizontalScrollView(ctx);
+        barScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout bar = new LinearLayout(ctx);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(0, dp(2), 0, dp(3));
 
-        TextView tvConsoleLbl = new TextView(ctx);
-        tvConsoleLbl.setText("Live Console");
-        tvConsoleLbl.setTextSize(11);
-        tvConsoleLbl.setTypeface(null, Typeface.BOLD);
-        tvConsoleLbl.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
-        bar.addView(tvConsoleLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        btnResults = smallBtn(ctx, "Results", R.color.fh_green);
+        btnResults.setOnClickListener(v -> {
+            if (ble.isLinked()) ble.sendControl("fh results");
+            ScanResultsDialog.show(requireContext(), ble, latestScanResults, this::applyConsoleFilter);
+        });
+        bar.addView(btnResults);
 
-        MaterialButton btnTools = smallBtn(ctx, "Tools", R.color.fh_primary);
+        MaterialButton btnHelp = smallBtn(ctx, "Help", R.color.fh_amber);
+        btnHelp.setOnClickListener(v -> CliHelpDialog.show(requireContext(), tpl -> {
+            if (etCmd != null) {
+                etCmd.setText(tpl);
+                etCmd.setSelection(tpl.length());
+                etCmd.requestFocus();
+            }
+        }));
+        bar.addView(btnHelp);
+
+        MaterialButton btnProfiles = smallBtn(ctx, "Profiles", R.color.fh_primary);
+        btnProfiles.setOnClickListener(v -> FieldProfilesManager.showPicker(
+                requireContext(), ble, (getActivity() instanceof MainActivity) ? (MainActivity) getActivity() : null));
+        bar.addView(btnProfiles);
+
+        MaterialButton btnTools = smallBtn(ctx, "Tools", R.color.fh_primary_dark);
         btnTools.setOnClickListener(v -> showToolsMenu());
         bar.addView(btnTools);
 
@@ -205,7 +297,8 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         cbAuto.setTextSize(11);
         cbAuto.setOnCheckedChangeListener((b, checked) -> autoScroll = checked);
         bar.addView(cbAuto);
-        root.addView(bar);
+        barScroll.addView(bar);
+        root.addView(barScroll);
 
         // 4. Live Monospace Console
         consoleScroll = new ScrollView(ctx);
@@ -229,7 +322,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
 
         etCmd = new EditText(ctx);
-        etCmd.setHint("Marauder or fh command (e.g. fh oui AA:BB:CC)");
+        etCmd.setHint("Marauder or fh command (tap Help for syntax)");
         etCmd.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         etCmd.setHintTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
         etCmd.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_surface));
@@ -262,7 +355,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         pill.setOrientation(LinearLayout.VERTICAL);
         pill.setGravity(Gravity.CENTER_HORIZONTAL);
         pill.setPadding(dp(10), dp(6), dp(10), dp(6));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(74), ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(5);
         pill.setLayoutParams(lp);
 
@@ -307,6 +400,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         // Clear panel refs before building fresh panel
         tvWardriveBanner = null;
         btnWardriveToggle = null;
+        chChartBox = null;
         tvBtTimer = null;
         tvPortalStatus = null;
         etPortalAp = null;
@@ -316,6 +410,10 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         tvOuiResult = null;
         macListBox = null;
         macroListBox = null;
+        tvCanStatus = null;
+        tvCanObd = null;
+        canIdsBox = null;
+        tvCanPage = null;
 
         Context ctx = getContext();
         View panel;
@@ -325,6 +423,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
             case "portals":   panel = buildPortalsPanel(ctx); break;
             case "macs":      panel = buildMacsPanel(ctx); break;
             case "macros":    panel = buildMacrosPanel(ctx); break;
+            case "canbus":    panel = buildCanBusPanel(ctx); break;
             default:          panel = buildWarDriverPanel(ctx); break;
         }
 
@@ -343,11 +442,12 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
                 .setInterpolator(new DecelerateInterpolator(2.0f))
                 .start();
 
-        if (syncToHeltec && ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+        if (syncToHeltec && ble.isLinked()) {
             ble.sendUiNav(catId, -1);
             if ("portals".equals(catId)) ble.sendControl("fh portals");
             else if ("macs".equals(catId)) ble.sendControl("fh targets");
             else if ("macros".equals(catId)) ble.sendControl("fh macros");
+            else if ("canbus".equals(catId)) ble.sendControl("fh can status");
         }
     }
 
@@ -389,9 +489,25 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         card.addView(makeChipRow(ctx, "Wi-Fi", WIFI_CMDS, R.color.fh_primary));
         card.addView(makeChipRow(ctx, "Lists", INFO_CMDS, R.color.fh_surface_alt));
 
+        // 2.4 GHz Channel Congestion 13-bar chart (Ch 1-13)
+        TextView tvChHdr = new TextView(ctx);
+        tvChHdr.setText("2.4 GHz Channel Congestion (Ch 1–13)");
+        tvChHdr.setTextSize(10);
+        tvChHdr.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        tvChHdr.setPadding(0, dp(3), 0, dp(2));
+        card.addView(tvChHdr);
+
+        chChartBox = new LinearLayout(ctx);
+        chChartBox.setOrientation(LinearLayout.HORIZONTAL);
+        chChartBox.setGravity(Gravity.BOTTOM);
+        chChartBox.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_bg));
+        chChartBox.setPadding(dp(4), dp(4), dp(4), dp(3));
+        card.addView(chChartBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        renderChannelChart();
+
         LinearLayout macroStrip = new LinearLayout(ctx);
         macroStrip.setOrientation(LinearLayout.HORIZONTAL);
-        macroStrip.setPadding(0, dp(3), 0, 0);
+        macroStrip.setPadding(0, dp(4), 0, 0);
         MaterialButton mRecon = smallBtn(ctx, "Macro: Quick Recon", R.color.fh_green);
         mRecon.setOnClickListener(v -> ble.sendControl("fh macro_run 0"));
         MaterialButton mProbe = smallBtn(ctx, "Macro: Probe Sniff", R.color.fh_green);
@@ -405,33 +521,81 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         return card;
     }
 
+    private void renderChannelChart() {
+        if (chChartBox == null || getContext() == null) return;
+        Context ctx = getContext();
+        int[] hist = latestStatus.chHist;
+        int maxVal = 1;
+        for (int v : hist) if (v > maxVal) maxVal = v;
+
+        chChartBox.removeAllViews();
+        for (int c = 0; c < 13; c++) {
+            int val = hist[c];
+            LinearLayout col = new LinearLayout(ctx);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            clp.leftMargin = dp(1);
+            clp.rightMargin = dp(1);
+            col.setLayoutParams(clp);
+
+            int barH = val == 0 ? dp(2) : Math.max(dp(4), Math.round((dp(22) * (float) val) / maxVal));
+            View bar = new View(ctx);
+            int barCol = val == 0 ? R.color.fh_surface_alt
+                    : (val >= 5 ? R.color.fh_red : (val >= 3 ? R.color.fh_amber : R.color.fh_primary));
+            bar.setBackgroundColor(ContextCompat.getColor(ctx, barCol));
+            col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, barH));
+
+            TextView lbl = new TextView(ctx);
+            lbl.setText(String.valueOf(c + 1));
+            lbl.setTextSize(8.5f);
+            lbl.setGravity(Gravity.CENTER);
+            lbl.setTextColor(ContextCompat.getColor(ctx, val > 0 ? R.color.fh_text : R.color.fh_text_muted));
+            col.addView(lbl);
+
+            chChartBox.addView(col);
+        }
+    }
+
     // ---------- Category 3: Bluetooth ----------
     private View buildBluetoothPanel(Context ctx) {
         LinearLayout card = deckCard(ctx);
         card.addView(makeChipRow(ctx, "BT/Flock", BT_CMDS, R.color.fh_amber));
 
+        HorizontalScrollView hsv = new HorizontalScrollView(ctx);
+        hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, dp(4), 0, 0);
 
         tvBtTimer = new TextView(ctx);
-        tvBtTimer.setText(latestStatus.btTimer == 0 ? "BT Timer: Manual" : ("BT Timer: " + latestStatus.btTimer + "s"));
+        tvBtTimer.setText(formatBtTimerLabel(latestStatus.btTimer));
         tvBtTimer.setTextColor(ContextCompat.getColor(ctx, R.color.fh_amber));
-        tvBtTimer.setTextSize(12);
+        tvBtTimer.setTextSize(11.5f);
         tvBtTimer.setTypeface(null, Typeface.BOLD);
         tvBtTimer.setPadding(0, dp(4), dp(8), dp(4));
         tvBtTimer.setOnClickListener(v -> showBtTimerPicker());
         row.addView(tvBtTimer);
 
-        MaterialButton mSweep = smallBtn(ctx, "Macro: BT Flock+Tag", R.color.fh_green);
+        MaterialButton mWifiBt = smallBtn(ctx, "Continuous (WiFi Bridge)", R.color.fh_primary);
+        mWifiBt.setOnClickListener(v -> ble.sendCliCommand("sniffbt --dur 0", true));
+        MaterialButton mSweep = smallBtn(ctx, "Macro: Flock+Tag", R.color.fh_green);
         mSweep.setOnClickListener(v -> ble.sendControl("fh macro_run 3"));
-        MaterialButton mRid = smallBtn(ctx, "RemoteID", R.color.fh_primary);
+        MaterialButton mRid = smallBtn(ctx, "RemoteID", R.color.fh_surface_alt);
         mRid.setOnClickListener(v -> showRemoteIdDialog());
+        row.addView(mWifiBt);
         row.addView(mSweep);
         row.addView(mRid);
-        card.addView(row);
+        hsv.addView(row);
+        card.addView(hsv);
         return card;
+    }
+
+    private String formatBtTimerLabel(int sec) {
+        if (sec == 0) return "BT Mode: WiFi Bridge (Untimed)";
+        if (sec > 60) return "BT Mode: WiFi Bridge (" + sec + "s)";
+        return "BT Countdown: " + sec + "s";
     }
 
     // ---------- Category 4: Portals (/portals/ HTML Manager) ----------
@@ -693,7 +857,15 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
             info.setOnClickListener(v -> showDefineOuiDialog(d.mac, d.vendor, d.model, d.category));
             row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            MaterialButton btnProt = smallBtn(ctx, d.isProtected ? "PROTECTED" : "Protect IoT",
+            MaterialButton btnWatch = smallBtn(ctx, d.isWatched ? "WATCH" : "Watch",
+                    d.isWatched ? R.color.fh_amber : R.color.fh_surface_alt);
+            btnWatch.setOnClickListener(v -> {
+                String lbl = d.name.isEmpty() ? d.vendor : d.name;
+                ble.sendControl("fh watch " + d.mac + " " + (d.isWatched ? "0" : "1") + " " + lbl);
+            });
+            row.addView(btnWatch);
+
+            MaterialButton btnProt = smallBtn(ctx, d.isProtected ? "PROT" : "Protect",
                     d.isProtected ? R.color.fh_green : R.color.fh_surface_alt);
             btnProt.setOnClickListener(v -> {
                 String lbl = d.name.isEmpty() ? d.vendor : d.name;
@@ -800,6 +972,158 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
             row.addView(btnRun);
             row.addView(btnEdit);
             macroListBox.addView(row);
+        }
+    }
+
+    // ---------- Category 7: CAN Bus (ESP32-S3 TWAI on Header J3 Pin 4 & Pin 6) ----------
+    private View buildCanBusPanel(Context ctx) {
+        LinearLayout card = deckCard(ctx);
+
+        TextView tvWire = new TextView(ctx);
+        tvWire.setText("HEADER J3 WIRING (GNSS 38/39 UNTOUCHED):\n"
+                + "  CANH -> 3.3V Transceiver -> Heltec Pin 4 (GPIO 4 / TX)\n"
+                + "  CANL -> 3.3V Transceiver -> Heltec Pin 6 (GPIO 6 / RX)\n"
+                + "Use SN65HVD230 or TJA1051T/3 between GPIO 4/6 & CANable 2.0 / OBD-II");
+        tvWire.setTextSize(10.5f);
+        tvWire.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvWire.setTextColor(ContextCompat.getColor(ctx, R.color.fh_amber));
+        tvWire.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_bg));
+        tvWire.setPadding(dp(7), dp(5), dp(7), dp(5));
+        card.addView(tvWire);
+
+        HorizontalScrollView btnScroll = new HorizontalScrollView(ctx);
+        btnScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout ctrlRow = new LinearLayout(ctx);
+        ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctrlRow.setPadding(0, dp(5), 0, dp(3));
+
+        MaterialButton bPin = smallBtn(ctx, "Show Pins on OLED", R.color.fh_amber);
+        bPin.setOnClickListener(v -> ble.sendControl("fh can pinout"));
+        MaterialButton b500 = smallBtn(ctx, "500k Listen", R.color.fh_green);
+        b500.setOnClickListener(v -> ble.sendControl("fh can start 500 listen"));
+        MaterialButton b250 = smallBtn(ctx, "250k", R.color.fh_primary);
+        b250.setOnClickListener(v -> ble.sendControl("fh can start 250 listen"));
+        MaterialButton b125 = smallBtn(ctx, "125k", R.color.fh_primary);
+        b125.setOnClickListener(v -> ble.sendControl("fh can start 125 listen"));
+        MaterialButton b1m = smallBtn(ctx, "1M", R.color.fh_primary);
+        b1m.setOnClickListener(v -> ble.sendControl("fh can start 1000 listen"));
+        MaterialButton bObd = smallBtn(ctx, "OBD-II Read", R.color.fh_primary_dark);
+        bObd.setOnClickListener(v -> ble.sendControl("fh can obd 500"));
+        MaterialButton bStop = smallBtn(ctx, "Stop CAN", R.color.fh_red);
+        bStop.setOnClickListener(v -> ble.sendControl("fh can stop"));
+
+        ctrlRow.addView(bPin);
+        ctrlRow.addView(b500);
+        ctrlRow.addView(b250);
+        ctrlRow.addView(b125);
+        ctrlRow.addView(b1m);
+        ctrlRow.addView(bObd);
+        ctrlRow.addView(bStop);
+        btnScroll.addView(ctrlRow);
+        card.addView(btnScroll);
+
+        tvCanStatus = new TextView(ctx);
+        tvCanStatus.setTextSize(11);
+        tvCanStatus.setTypeface(Typeface.MONOSPACE);
+        tvCanStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        card.addView(tvCanStatus);
+
+        tvCanObd = new TextView(ctx);
+        tvCanObd.setTextSize(11);
+        tvCanObd.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tvCanObd.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
+        tvCanObd.setVisibility(View.GONE);
+        card.addView(tvCanObd);
+
+        ScrollView sv = new ScrollView(ctx);
+        canIdsBox = new LinearLayout(ctx);
+        canIdsBox.setOrientation(LinearLayout.VERTICAL);
+        canIdsBox.setPadding(0, dp(3), 0, 0);
+        sv.addView(canIdsBox);
+        card.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(100)));
+
+        LinearLayout pageBar = new LinearLayout(ctx);
+        pageBar.setOrientation(LinearLayout.HORIZONTAL);
+        pageBar.setGravity(Gravity.CENTER_VERTICAL);
+        MaterialButton bPrev = smallBtn(ctx, "< 5", R.color.fh_surface_alt);
+        bPrev.setOnClickListener(v -> { if (canPageIdx > 0) { canPageIdx--; renderCanBusPanel(); } });
+        tvCanPage = new TextView(ctx);
+        tvCanPage.setTextSize(10.5f);
+        tvCanPage.setGravity(Gravity.CENTER);
+        tvCanPage.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        MaterialButton bNext = smallBtn(ctx, "5 >", R.color.fh_surface_alt);
+        bNext.setOnClickListener(v -> { canPageIdx++; renderCanBusPanel(); });
+        MaterialButton bClrFlt = smallBtn(ctx, "All IDs", R.color.fh_surface_alt);
+        bClrFlt.setOnClickListener(v -> ble.sendControl("fh can filter clear"));
+        pageBar.addView(bPrev);
+        pageBar.addView(tvCanPage, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pageBar.addView(bNext);
+        pageBar.addView(bClrFlt);
+        card.addView(pageBar);
+
+        renderCanBusPanel();
+        return card;
+    }
+
+    private void renderCanBusPanel() {
+        if (tvCanStatus == null || canIdsBox == null || getContext() == null) return;
+        Context ctx = getContext();
+        FieldhubModels.CanState c = latestCan;
+        tvCanStatus.setText(String.format(Locale.US,
+                "%s · %dkbps · Pin %d(TX)/%d(RX) · IDs:%d · %d fps · RX:%d%s",
+                c.active ? ("obd".equals(c.mode) ? "OBD-II READ" : "LISTEN-ONLY") : "IDLE",
+                c.kbps, c.txPin, c.rxPin, c.uniq, c.fps, c.rxTotal,
+                c.filter.isEmpty() ? "" : (" · Filter:0x" + c.filter)));
+
+        if (tvCanObd != null) {
+            if (c.active && (c.obdRpm >= 0 || c.obdKph >= 0 || c.obdCoolant > -200)) {
+                tvCanObd.setVisibility(View.VISIBLE);
+                tvCanObd.setText(String.format(Locale.US,
+                        "OBD-II: RPM:%s  Speed:%s km/h  Coolant:%s C  Throttle:%s%%",
+                        c.obdRpm >= 0 ? String.valueOf(c.obdRpm) : "--",
+                        c.obdKph >= 0 ? String.valueOf(c.obdKph) : "--",
+                        c.obdCoolant > -200 ? String.valueOf(c.obdCoolant) : "--",
+                        c.obdThrottle >= 0 ? String.valueOf(c.obdThrottle) : "--"));
+            } else {
+                tvCanObd.setVisibility(View.GONE);
+            }
+        }
+
+        canIdsBox.removeAllViews();
+        int total = Math.min(10, c.ids.size());
+        int pageCount = Math.max(1, (total + 4) / 5);
+        if (canPageIdx >= pageCount) canPageIdx = pageCount - 1;
+        if (canPageIdx < 0) canPageIdx = 0;
+        int start = canPageIdx * 5;
+        int end = Math.min(total, start + 5);
+        if (tvCanPage != null) {
+            tvCanPage.setText("Last 10 CAN IDs · Page " + (canPageIdx + 1) + "/" + pageCount);
+        }
+
+        if (total == 0) {
+            TextView empty = new TextView(ctx);
+            empty.setText("No CAN frames yet. Wire 3.3V transceiver to Pin 4 (TX/CANH) & Pin 6 (RX/CANL), then tap 500k Listen.");
+            empty.setTextSize(10.5f);
+            empty.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+            canIdsBox.addView(empty);
+            return;
+        }
+        for (int i = start; i < end; i++) {
+            FieldhubModels.CanIdEntry e = c.ids.get(i);
+            TextView tv = new TextView(ctx);
+            tv.setText(String.format(Locale.US, "0x%s [%d] %s  (x%d)", e.id, e.dlc, e.data, e.count));
+            tv.setTypeface(Typeface.MONOSPACE);
+            tv.setTextSize(10.5f);
+            tv.setTextColor(ContextCompat.getColor(ctx,
+                    e.id.equalsIgnoreCase(c.filter) ? R.color.fh_amber : R.color.fh_text));
+            tv.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_bg));
+            tv.setPadding(dp(6), dp(3), dp(6), dp(3));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.bottomMargin = dp(2);
+            tv.setLayoutParams(lp);
+            tv.setOnClickListener(v -> ble.sendControl("fh can filter " + e.id));
+            canIdsBox.addView(tv);
         }
     }
 
@@ -1004,9 +1328,16 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
     private void showBtTimerPicker() {
         final int[] options = {0, 20, 30, 45, 60, 120, 300};
-        String[] labels = {"Manual (hold PRG 5s)", "20s auto-resume", "30s auto-resume",
-                "45s auto-resume (default)", "60s auto-resume", "120s auto-resume", "300s auto-resume"};
-        new AlertDialog.Builder(requireContext()).setTitle("BT Scan Auto-Stop Timer")
+        String[] labels = {
+                "Untimed — Auto SoftAP Wi-Fi Bridge (live until STOP)",
+                "20s — BLE Countdown (auto-reconnect)",
+                "30s — BLE Countdown (auto-reconnect)",
+                "45s — BLE Countdown (auto-reconnect)",
+                "60s — BLE Countdown (default)",
+                "120s — Auto SoftAP Wi-Fi Bridge (>60s)",
+                "300s — Auto SoftAP Wi-Fi Bridge (>60s)"
+        };
+        new AlertDialog.Builder(requireContext()).setTitle("BT Scan Mode & Timer")
                 .setItems(labels, (d, which) -> ble.sendControl("fh bt_timer " + options[which])).show();
     }
 
@@ -1062,7 +1393,15 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (String cmd : cmds) {
             MaterialButton b = smallBtn(ctx, cmd, bgColorRes);
-            b.setOnClickListener(v -> ble.sendCliCommand(cmd, true));
+            b.setOnClickListener(v -> {
+                if ("help".equals(cmd)) {
+                    CliHelpDialog.show(requireContext(), tpl -> {
+                        if (etCmd != null) { etCmd.setText(tpl); etCmd.setSelection(tpl.length()); }
+                    });
+                } else {
+                    ble.sendCliCommand(cmd, true);
+                }
+            });
             row.addView(b);
         }
         hsv.addView(row);
@@ -1095,6 +1434,14 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         String text = etCmd.getText().toString().trim();
         if (text.isEmpty()) return;
         String low = text.toLowerCase(Locale.US);
+        if ("help".equals(low)) {
+            etCmd.setText("");
+            CliHelpDialog.show(requireContext(), tpl -> {
+                if (etCmd != null) { etCmd.setText(tpl); etCmd.setSelection(tpl.length()); }
+            });
+            ble.sendCliCommand("help", true);
+            return;
+        }
         if ("wardrive".equals(low) && getActivity() instanceof MainActivity) {
             etCmd.setText("");
             ((MainActivity) getActivity()).requestLocationAndStartWardrive();
@@ -1102,6 +1449,44 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         }
         ble.sendCliCommand(text, true);
         etCmd.setText("");
+    }
+
+    private void applyConsoleFilter(String token, String label) {
+        consoleFilterToken = token != null ? token.trim().toLowerCase(Locale.US) : "";
+        if (filterBanner != null && tvFilterLabel != null) {
+            if (consoleFilterToken.isEmpty()) {
+                filterBanner.setVisibility(View.GONE);
+            } else {
+                filterBanner.setVisibility(View.VISIBLE);
+                String disp = (label != null && !label.isEmpty() && !label.equalsIgnoreCase(token))
+                        ? (label + " (" + token + ")") : token;
+                tvFilterLabel.setText("FILTERED: " + disp);
+            }
+        }
+        renderConsoleText();
+    }
+
+    private void renderConsoleText() {
+        if (tvLog == null) return;
+        if (consoleFilterToken.isEmpty()) {
+            tvLog.setText(lastRawConsoleText);
+        } else {
+            StringBuilder sb = new StringBuilder();
+            String[] lines = lastRawConsoleText.split("\n");
+            for (String ln : lines) {
+                if (ln.toLowerCase(Locale.US).contains(consoleFilterToken) || ln.startsWith(">")) {
+                    sb.append(ln).append('\n');
+                }
+            }
+            if (sb.length() == 0) {
+                sb.append("[Filter active for ").append(consoleFilterToken)
+                        .append(" — waiting for matching lines...]\n");
+            }
+            tvLog.setText(sb.toString());
+        }
+        if (autoScroll && consoleScroll != null) {
+            consoleScroll.post(() -> consoleScroll.fullScroll(View.FOCUS_DOWN));
+        }
     }
 
     private void updateWardriveBanner() {
@@ -1126,6 +1511,24 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         }
     }
 
+    private void pulseFoxhuntHaptic(int pct) {
+        if (!foxHapticOn || getContext() == null || pct <= 5) return;
+        long now = System.currentTimeMillis();
+        // Geiger-counter cadence: 900ms when weak, down to 110ms when right next to target
+        long periodMs = Math.max(110L, 950L - (pct * 8L));
+        if (now - lastFoxBuzzMs < periodMs) return;
+        lastFoxBuzzMs = now;
+        try {
+            VibratorManager vm = getContext().getSystemService(VibratorManager.class);
+            if (vm == null) return;
+            Vibrator vib = vm.getDefaultVibrator();
+            if (vib != null && vib.hasVibrator()) {
+                int amp = Math.max(40, Math.min(255, 60 + pct * 2));
+                vib.vibrate(VibrationEffect.createOneShot(28, amp));
+            }
+        } catch (Exception ignored) {}
+    }
+
     // ---------- FieldhubBleManager.Listener ----------
     @Override
     public void onStart() {
@@ -1141,19 +1544,52 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
     @Override
     public void onConsoleUpdated(String fullText) {
-        if (tvLog == null) return;
-        tvLog.setText(fullText);
-        if (autoScroll && consoleScroll != null) {
-            consoleScroll.post(() -> consoleScroll.fullScroll(View.FOCUS_DOWN));
-        }
+        lastRawConsoleText = fullText != null ? fullText : "";
+        renderConsoleText();
     }
 
     @Override
     public void onStatusUpdated(FieldhubModels.DeviceStatus status) {
         latestStatus = status;
         if (tvBtTimer != null) {
-            tvBtTimer.setText(status.btTimer == 0 ? "BT Timer: Manual" : ("BT Timer: " + status.btTimer + "s"));
+            tvBtTimer.setText(formatBtTimerLabel(status.btTimer));
         }
+        renderChannelChart();
+    }
+
+    @Override
+    public void onScanResultsUpdated(FieldhubModels.ScanResults results) {
+        latestScanResults = results;
+        if (btnResults != null) {
+            int tot = results.aps.size() + results.stas.size() + results.ble.size() + results.ips.size();
+            btnResults.setText(tot > 0 ? ("Results (" + tot + ")") : "Results");
+        }
+        if (chChartBox != null) {
+            System.arraycopy(results.chHist, 0, latestStatus.chHist, 0, 13);
+            renderChannelChart();
+        }
+    }
+
+    @Override
+    public void onFoxHuntUpdated(FieldhubModels.FoxHuntState fox) {
+        latestFoxHunt = fox;
+        if (foxBar == null || tvFoxTitle == null || pbFoxRssi == null) return;
+        if (!fox.active) {
+            foxBar.setVisibility(View.GONE);
+            return;
+        }
+        foxBar.setVisibility(View.VISIBLE);
+        String tgt = fox.name.isEmpty() ? fox.mac : fox.name;
+        tvFoxTitle.setText(String.format(Locale.US, "FOXHUNT %s · %d dBm (%d%%) ch%d",
+                tgt, fox.rssi, fox.pct, fox.ch));
+        pbFoxRssi.setProgress(Math.max(0, Math.min(100, fox.pct)));
+        pulseFoxhuntHaptic(fox.pct);
+    }
+
+    @Override
+    public void onCanUpdated(FieldhubModels.CanState can) {
+        latestCan = can;
+        renderCanBusPanel();
     }
 
     @Override

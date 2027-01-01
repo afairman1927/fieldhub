@@ -2,11 +2,11 @@
   <img src="../assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (FHM v0.5.0) — CLI & Tool Reference Manual
+# FIELDHUB Marauder (FHM v2.0.0-beta.1) — CLI & Tool Reference Manual
 
-Complete syntax reference and function guide for the ESP32 Marauder CLI and FIELDHUB control commands compiled into the standalone **Heltec WiFi LoRa 32 V4.3 R2** (`MARAUDER_HELTEC_BLE`) firmware.
+Complete syntax reference and function guide for the ESP32 Marauder CLI, CAN Bus TWAI listener, Watchlist/Sentry engine, and FIELDHUB control commands compiled into the standalone **Heltec WiFi LoRa 32 V4.3 R2** (`MARAUDER_HELTEC_BLE`) firmware.
 
-> **Authorization Notice:** Operate RF monitoring, LAN discovery, and lab testing tools strictly on networks, devices, and spectrum you own or have explicit written authorization to assess.
+> **Authorization Notice:** Operate RF monitoring, LAN discovery, CAN Bus listening, and lab testing tools strictly on networks, vehicles, devices, and spectrum you own or have explicit written authorization to assess.
 
 ---
 
@@ -17,14 +17,18 @@ Complete syntax reference and function guide for the ESP32 Marauder CLI and FIEL
 - `[arg]` — optional argument or flag.
 - `a/b` or `a|b` — mutually exclusive choices.
 - `"<text>"` — quoted string argument (required when a value contains spaces).
-- All commands are **newline-terminated** and accepted over **BLE (`CMD` characteristic)** or **USB-C CDC Serial (`115200` baud)**.
+- All commands are **newline-terminated** and accepted over **BLE (`CMD` characteristic)**, the **Temporary SoftAP Wi-Fi Bridge (`192.168.4.1:7337`)**, or **USB-C CDC Serial (`115200` baud)**.
 
-### Heltec + Android Companion Behavior
-- **Phone-Local Logging (default ON):** On connect, the Android companion disables Heltec `SavePCAP` (`settings -s SavePCAP disable`) so routine Wi-Fi scans and Phone-GPS wardriving write zero files to Heltec flash and save directly to phone storage + `Downloads/FIELDHUB/`.
-- **Packet Captures:** High-bandwidth raw captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) temporarily enable Heltec's RAM double-buffer PCAP writer, then automatically pull the CRC32-verified `.pcap` to the phone on `STOP` and wipe the temporary file from Heltec.
-- **Bluetooth Auto-Pause / Auto-Resume:** Any Bluetooth scan (`sniffbt`, `sniffskim`, `remoteid`, `recon ble`, `foxhunt -b/-t/-f`, `findmy`) shares the ESP32-S3 Bluetooth radio with the phone BLE GATT server. The Heltec warns the phone, pauses the BLE link, buffers detections in its 8 KB console ring buffer, and automatically stops + resumes BLE advertising after the configured timer (`fh bt_timer <sec>`, default `45 s`).
-  - **Per-command duration override:** Append `--dur <5-3600>` to any BT command (for example, `sniffbt -t flock --dur 90`) to override the auto-stop timer for that run without colliding with Marauder's `-t` flag.
-  - **Manual early stop:** Hold the Heltec **PRG** button for **5 seconds** at any time to stop the active scan and immediately resume BLE advertising.
+### Heltec + Android Companion Behavior (`v2.0.0-beta.1`)
+- **3-Second Auto-Return Status Display & Dynamic Counters:** After 3 seconds of menu inactivity, the Heltec OLED automatically returns to the **Live Status Display**, showing active counters for whichever scanner is running (Wi-Fi AP/STA/Beacons/Probes/Auth/Mgmt/Data, BT/Flock/AirTag/RemoteID/Packets, LAN IPs, CAN unique IDs/FPS, Foxhunt RSSI bar, or Idle summary). Enable **Stealth OLED** (`fh stealth 1`) to blank the panel after 3 s idle instead.
+- **MAJOR `4/4` Auth Packet Alert:** Capturing all 4 EAPOL authentication packets for an authorized network triggers a 3.5-second pulsing inverted **`4/4 AUTH CAPTURED!`** OLED takeover + white LED strobe + Android dialog & haptic vibration, then returns to the Status screen.
+- **Post-Scan Last-10 Paged Results & Target Focus:** When a scan stops (or via `fh results`), the Heltec emits `@FH:SCAN_RESULTS:` containing the last 10 SSIDs/APs, Stations/MACs, BLE devices, and LAN IPs plus a 13-channel Wi-Fi congestion histogram. Use **Results** in Android (5 per page) or `fh focus <ap|sta|ble|ip|clear> <id>` to filter console output and act on one target.
+- **Phone-Local Logging (default ON):** On connect, the Android companion disables Heltec `SavePCAP` (`settings -s SavePCAP disable`) so routine Wi-Fi scans, CAN logs, and Phone-GPS wardriving save directly to phone storage + `Downloads/FIELDHUB/`.
+- **Packet Captures & Low-Battery Safe Flush:** High-bandwidth raw captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) temporarily use Heltec's RAM double-buffer PCAP writer and auto-pull with CRC32 verification on `STOP`. If battery stays below 15% (`3.45 V`) for 10 seconds, the watchdog flushes buffers, halts active scans, and sends a `@FH:EVENT:{"type":"low_bat"}` alert.
+- **Bluetooth Timing & Temporary Heltec SoftAP Wi-Fi Bridge Failover:**
+  - **Timed `≤ 60 s` (default `fh bt_timer 60`):** Pauses phone BLE, buffers detections in RAM, and displays a live countdown (`BT <N>s`) on both OLED and Android before auto-resuming BLE at `0 s`.
+  - **Timed `> 60 s` or Untimed (`--dur 0` or `fh bt_timer 0`):** Automatically spins up a temporary WPA2 SoftAP (**`FIELDHUB-BT-XXXX`**, IP `192.168.4.1`, TCP port `7337`). Android connects automatically (`WiFi BT` badge) so scans stream live indefinitely until `STOP`, then tears down the SoftAP and restores BLE.
+  - **Manual early stop:** Tap **`STOP`** in Android (over Wi-Fi Bridge) or hold the Heltec **PRG** button for **5 seconds** at any time to stop the active scan and immediately restore BLE.
 
 ---
 
@@ -174,15 +178,21 @@ Unified passive situational-awareness collector that correlates APs, probes, rep
 
 ---
 
-## 7. GPS, Wardriving & Geofences
+## 7. GPS, Wardriving, Map Overlay & KML/GPX Export
 
 ### Phone-GPS Wardriving (Recommended — No External Heltec GPS Required)
-- Tap **Start Wardrive (Phone GPS)** in the Android app (or type `wardrive` in the app console).
+- Tap **Start Wardrive (Phone GPS)** in the Android app (or type `wardrive` in the app console, or trigger **`WarDriver -> Phone GPS WD`** from the Heltec PRG button).
 - The phone supplies 1 Hz GNSS fixes via Android `LocationManager` + foreground location service while the Heltec runs `sniffbeacon` with `SavePCAP disable`.
 - Output is saved directly on the phone (and exported to `Downloads/FIELDHUB/`) as a deduplicated **WiGLE 1.4 CSV** (`wardrive_YYYYMMDD_HHmmss.csv`) keeping the strongest-RSSI coordinates per BSSID.
 
+### Interactive Wardrive Map Overlay & KML / GPX Export (`Map` Tab)
+- Open the **Map** tab (or tap **Map** next to any `.csv` in **Captures**) to plot geocoded detections color-coded by OUI category (`IoT`, `UAS`, `Camera`, `Router`, `Other`).
+- Tap **Drop/Pick CSV** to import any external WiGLE CSV from phone storage onto the overlay alongside your live Phone GPS marker.
+- Renders on OpenStreetMap/Leaflet when online and automatically switches to an embedded **zero-network HTML5 Canvas Radar Map** when offline in the field.
+- Tap **Export KML** (Google Earth / ATAK) or **Export GPX** to write `.kml` / `.gpx` files to `Downloads/FIELDHUB/` and open the Android Share sheet; tap **Share Session ZIP** in **Captures** to bundle CSVs, logs, and PCAPs into one archive.
+
 ### Optional External Heltec SH1.25-8P GNSS Commands
-*(Active only if a 9600-baud UART GNSS module is physically attached to Heltec `GPIO 39/38/34/40/42/41`.)*
+*(Active only if a 9600-baud UART GNSS module is physically attached to Heltec `GPIO 39/38/34/40/42/41` — completely untouched by the Header J3 `Pin 4`/`Pin 6` CAN Bus interface.)*
 
 | Command | Syntax | Description |
 |---|---|---|
@@ -224,35 +234,42 @@ Join an authorized Wi-Fi network first using `join`, then run LAN discovery comm
 
 ---
 
-## 10. FIELDHUB BLE & USB Control Commands (`fh` / `@fh`)
+## 10. FIELDHUB BLE, Wi-Fi Bridge & USB Control Commands (`fh` / `@fh`)
 
-Intercepted directly by `fieldhub_heltec_ui.cpp` over BLE `CMD` (`7f1d0002-...`) or USB-C Serial before Marauder's CLI parser. Both `fh <cmd>` and `@fh <cmd>` prefixes are accepted.
+Intercepted directly by `fieldhub_heltec_ui.cpp` over BLE `CMD` (`7f1d0002-...`), Temporary SoftAP TCP `192.168.4.1:7337`, or USB-C Serial before Marauder's CLI parser. Both `fh <cmd>` and `@fh <cmd>` prefixes are accepted.
 
 | Command | Syntax | Description |
 |---|---|---|
-| `fh status` | `fh status` | Emits `@FH:STATUS:{...}` JSON (hardware, scan state, BT pause/timer, battery % & mV, external GPS, heap, PSRAM, LittleFS usage, uptime, Wi-Fi IP, Reticulum summary). |
+| `fh status` | `fh status` | Emits `@FH:STATUS:{...}` JSON (`fw`, scan state, dynamic `counts`, `chHist`, BT countdown / `wifiBridge`, `stealth`, `canActive`, `watchCount`, `sentryOn`, `focus`, battery % & mV, external GPS, heap, PSRAM, LittleFS, uptime, Wi-Fi IP, Reticulum summary). |
+| `fh results` | `fh results` | Emits `@FH:SCAN_RESULTS:{aps,stas,ble,ips,chHist}` containing the last 10 discovered SSIDs/APs, Stations/MACs, BLE devices, and LAN IPs (displayed 5 per page in Android `Results`). |
+| `fh focus` | `fh focus <ap\|sta\|ble\|ip\|clear> [id]` | Locks onto a single discovered AP index, Station index, BLE index, or IP address (marking it selected and filtering the Android console to matching lines) or clears focus. |
+| `fh can` | `fh can start <125\|250\|500\|1000> [listen\|obd]` <br> `fh can obd [kbps]` <br> `fh can filter <hex\|clear>` <br> `fh can pinout\|status\|stop` | Controls ESP32-S3 hardware TWAI CAN Bus on Header J3 **`GPIO 4` (`TX`)** & **`GPIO 6` (`RX`)**. Emits `@FH:CAN:{...}` with wiring pins, bitrate, FPS, OBD-II PIDs, and last 10 unique CAN IDs. |
+| `fh watch` | `fh watch <MAC\|OUI\|SSID> <0\|1> [label]` | Adds (`1`) or removes (`0`) a MAC address, OUI prefix, or SSID from LittleFS `/watchlist.txt` for instant hit alerts and emits `@FH:WATCHLIST:{...}`. |
+| `fh watchlist` | `fh watchlist` | Emits `@FH:WATCHLIST:{sentry,peer,items:[...]}` JSON listing current watchlist rules and LoRa Sentry state. |
+| `fh sentry` | `fh sentry <0\|1> [peer32hex\|clear]` | Enables/disables Off-Grid 915 MHz LoRa Sentry forwarding (relays rate-limited Watchlist, `4/4` Auth, Flock, and RemoteID alerts to the configured Reticulum peer). |
+| `fh stealth` | `fh stealth <0\|1>` | Persists and toggles **Stealth OLED Mode** (blanks SSD1306 after 3 s idle while scans/BLE continue; wakes on PRG press or toast). |
 | `fh net` | `fh net` | Emits `@FH:NET:{...}` JSON (Reticulum stack state, LoRa state, 32-hex node hash, RX/TX/RSSI/SNR, radio config, peers, recent messages). |
 | `fh announce` | `fh announce` | Broadcasts a Reticulum node announce and flashes `RNS Announce` on the Heltec OLED. |
 | `fh send` | `fh send <32-hex-hash> <message>` | Sends an encrypted Reticulum message (1–200 chars) to a discovered peer hash with delivery receipt tracking. |
 | `fh radio` | `fh radio <0\|1> <freq> <bw> <sf> <cr> <pwr> [udp:0\|1]` | Validates US ISM parameters (`902–928 MHz`, BW `125/250/500`, SF `7–12`, CR `5–8`, SX1262 drive `-9..10 dBm`), persists to NVS, and reboots to apply. **Attach 915 MHz antenna before setting `<0|1>` to `1`.** |
-| `fh ui` | `fh ui sync` <br> `fh ui nav <catId> [subIdx]` <br> `fh ui step <-1\|1>` <br> `fh ui select\|back` <br> `fh ui toast <text>` <br> `fh ui wd <0\|1>` | Drives and synchronizes the Heltec SSD1306 animated icon carousel (`wardriver`, `wifi`, `bluetooth`, `portals`, `lora`, `macs`, `macros`, `system`), flashes a toast overlay on OLED, or mirrors Phone-GPS Wardrive state (`wd 1`/`0`). Emits `@FH:UI:{...}`. |
+| `fh ui` | `fh ui sync` <br> `fh ui nav <catId> [subIdx]` <br> `fh ui step <-1\|1>` <br> `fh ui select\|back` <br> `fh ui toast <text>` <br> `fh ui wd <0\|1>` | Drives and synchronizes the Heltec SSD1306 animated icon carousel (`wardriver`, `wifi`, `bluetooth`, `portals`, `lora`, `macs`, `macros`, `canbus`, `system`), flashes a toast overlay on OLED, or mirrors Phone-GPS Wardrive state (`wd 1`/`0`). Emits `@FH:UI:{...}`. |
 | `fh portals` | `fh portals` | Refreshes `/portals/` (and legacy `/` `.html` files) and emits `@FH:PORTALS:{active,ap,running,files:[...]}`. |
 | `fh portal_sel` | `fh portal_sel <file.html>` | Selects the active HTML file from `/portals/`, persists it in NVS, updates OLED, and emits `@FH:PORTALS:`. |
 | `fh portal_ap` | `fh portal_ap <ssid>` | Sets and persists the SoftAP SSID (1–31 chars) used by `fh portal_start`. |
 | `fh portal_start` | `fh portal_start [ssid]` | Cleanly stops competing Wi-Fi/CSI/Recon modes, yields Reticulum Wi-Fi UDP, and starts the captive portal SoftAP with the selected `/portals/` HTML file. |
 | `fh portal_stop` | `fh portal_stop` | Stops DNS/SoftAP, resets `WiFi.mode(WIFI_OFF)`, and emits updated `@FH:PORTALS:` and `@FH:UI:`. |
 | `fh portal_rm` | `fh portal_rm <file.html>` | Deletes an HTML file from `/portals/` (stopping the portal first if currently serving that file). |
-| `fh targets` | `fh targets` | Emits `@FH:TARGETS:{aps:[...],ble:[...],oui:{builtin,custom,protected:[...]}}` enriched with Heltec's local OUI Vendor/Model database and Protected IoT status. |
+| `fh targets` | `fh targets` | Emits `@FH:TARGETS:{aps:[...],ble:[...],oui:{builtin,custom,protected:[...]}}` enriched with Heltec's local OUI Vendor/Model database, Watchlist, Auth `4/4` status, and Protected IoT status. |
 | `fh oui` | `fh oui <MAC or OUI>` | Resolves a 3-byte OUI (`AA:BB:CC`) or 6-byte MAC (`AA:BB:CC:DD:EE:FF`) against LittleFS `/oui_db.csv` and compiled-in `PROGMEM` entries; emits `@FH:OUI:{...}` and flashes Vendor on OLED. |
 | `fh oui_add` | `fh oui_add <MAC_or_OUI>\|<Vendor>\|<Model>\|<Category>` | Appends or updates a custom exact-MAC or 3-byte OUI definition in LittleFS `/oui_db.csv` and refreshes `@FH:TARGETS:`. |
 | `fh protect` | `fh protect <MAC> <0\|1> [label]` | Adds (`1`) or removes (`0`) a MAC address from LittleFS `/protected_macs.txt` (Protected IoT Sensor Guardrail) and syncs both OLED and Android immediately. |
 | `fh put_begin` / `put_data` / `put_end` / `put_abort` | `fh put_begin <path>` <br> `fh put_data <base64>` <br> `fh put_end` | Safe chunked Base64 BLE file uploader restricted strictly to `/portals/*.html` (max 48 KB), `/oui_db.csv` (max 256 KB), and `/protected_macs.txt` (max 16 KB). Atomically replaces target file and reloads portals/OUI DB on completion. |
-| `fh files` | `fh files` | Emits `@FH:FILES:[...]` listing user capture files on LittleFS (excluding system, portal, and OUI DB files). |
+| `fh files` | `fh files` | Emits `@FH:FILES:[...]` listing user capture files on LittleFS (excluding system, portal, watchlist, and OUI DB files). |
 | `fh dl` / `fh dl_cancel` / `fh rm` | `fh dl <path>` / `fh dl_cancel` / `fh rm <path>` | Streams a capture file over BLE `DATA` with CRC32 verification, cancels an active transfer, or deletes a capture file. |
 | `fh macros` / `macro_set` / `macro_run` | `fh macros` <br> `fh macro_set <0-5> <name>\|<cmds with \n>` <br> `fh macro_run <0-5>` | Lists, edits (max 20-char name, 500-char body with `wait <ms>`), or executes the 6 NVS macro slots. |
-| `fh bt_timer` | `fh bt_timer <0-3600>` | Sets and persists the default BT scan auto-stop timer in seconds (`0` = manual PRG 5 s hold only; default `45`). |
+| `fh bt_timer` | `fh bt_timer <0-3600>` | Sets and persists the default BT scan timer (`1–60 s` = live countdown + auto-resume; `0` or `> 60 s` = Temporary Heltec SoftAP Wi-Fi Bridge; default `60`). |
 | `fh wifi_join` / `fh wifi_off` | `fh wifi_join <ssid>\|<pass>` / `fh wifi_off` | Joins or disconnects Wi-Fi STA for optional Reticulum UDP bridging (cleanly stops any running portal first). |
-| `fh stop` | `fh stop` | Aborts macros/downloads/uploads, stops Recon/CSI/Portal/scans, executes `stopscan`, and resumes BLE if suspended. |
+| `fh stop` | `fh stop` | Aborts macros/downloads/uploads, stops CAN/SoftAP Bridge/Recon/CSI/Portal/scans, executes `stopscan`, and resumes BLE if suspended. |
 | `fh ping` | `fh ping` | Returns `@FH:ACK:{"cmd":"ping"}` link heartbeat. |
 
 ---
@@ -264,8 +281,38 @@ You can import custom vendor/model CSV files from GitHub directly via **Console 
 ```csv
 # Exact 6-byte MAC override (highest priority) or 3-byte OUI prefix
 AA:BB:CC:DD:EE:FF,Shelly,Temp & Humidity Plus,IoT
-60:60:1F,DJI,Mavic / Phantom / Mini,Drone
+60:60:1F,DJI,Mavic / Phantom / Mini,UAS
 24:6F:28,Espressif,ESP32 Sensor Node,IoT
 # Standard 2-column IEEE OUI CSVs are also accepted (Model defaults to Generic):
 DC:A6:32,Raspberry Pi Trading
 ```
+
+---
+
+## 12. CAN Bus (ESP32-S3 TWAI — Header J3 `Pin 4` & `Pin 6`)
+
+FIELDHUB `v2.0.0-beta.1` adds a dedicated **`CAN Bus`** category on both the Heltec OLED carousel and the Android **Console** deck powered by the ESP32-S3 hardware TWAI controller (`CAN 2.0B`).
+
+### Exact Heltec V4.3 R2 Wiring (Header J3 — GNSS `GPIO 38`/`39` Untouched)
+
+| CAN Signal | External 3.3 V Transceiver (`SN65HVD230` / `TJA1051T/3`) | Heltec Header J3 Pin | Notes |
+|---|---|---:|---|
+| **`CANH`** | Transceiver `CANH` <-> Transceiver `TXD` (`D`) | **`Pin 4`** (`GPIO 4`, `CAN_TX`) | Displayed on OLED as `CANH -> XCVR -> Pin 4` |
+| **`CANL`** | Transceiver `CANL` <-> Transceiver `RXD` (`R`) | **`Pin 6`** (`GPIO 6`, `CAN_RX`) | Displayed on OLED as `CANL -> XCVR -> Pin 6` |
+| **Power / Ref** | `VCC` = `3V3`, `GND` = `GND` | `3V3` / `GND` | Share `GND` with vehicle OBD-II or **CANable 2.0** bench bus |
+
+> **Electrical Safety:** Never connect raw differential automotive `CANH`/`CANL` lines directly to `3.3 V` ESP32-S3 pins. Always use a `3.3 V` CAN transceiver module (`SN65HVD230` or `TJA1051T/3`) and confirm bus termination (`120 Ω` on bench rigs with **CANable 2.0**).
+
+### Modes & Commands
+- **Safe Passive Listen (`TWAI_MODE_LISTEN_ONLY`, default):** Zero ACK / zero bus interference. Supports `125`, `250`, `500` (standard OBD-II), and `1000` kbps (`fh can start <kbps> listen`).
+- **Read-Only OBD-II Telemetry (`fh can obd [500]`):** Sends standard read-only SAE J1979 Mode 01 diagnostic PID requests (`0x7DF` -> `0x7E8`: RPM, Vehicle Speed, Coolant Temp, Throttle %, Engine Load) at 1 Hz.
+- **ID Inspection & Filtering:** View the last 10 unique arbitration IDs (5 per page in Android), tap any ID to filter console/candump logging (`fh can filter <HEX>` / `fh can filter clear`), and inspect saved `candump` logs in **Captures**.
+- **Pinout Display:** Run `fh can pinout` or select **`CAN Bus -> Wiring Pins`** on Heltec OLED to display the full-screen `Pin 4` / `Pin 6` wiring reminder.
+
+---
+
+## 13. Watchlist (`/watchlist.txt`) & Off-Grid 915 MHz LoRa Sentry
+
+- **Watchlist (`/watchlist.txt`):** Store up to 24 MAC addresses, 3-byte OUIs, or SSIDs (`fh watch <key> 1 [label]`, or tap **Watch** on any device in **Console -> MACs** or **Results**). Whenever a matching device appears during scanning, FIELDHUB triggers an OLED toast, LED blink, and Android alert (`@FH:EVENT:{"type":"watch_hit"}`).
+- **Off-Grid 915 MHz LoRa Sentry (`fh sentry 1 <32-hex-peer>`):** With a **915 MHz antenna attached** and LoRa enabled, configure a Reticulum peer hash in **LoRa RNS** to forward rate-limited alerts (Watchlist hits, `4/4` Auth captures, Flock detections, and RemoteID events) over 915 MHz LoRa even when out of BLE/cellular range.
+- **Remote `@status` Telemetry Query:** Send `@status` (or `status?`) over Reticulum from a remote node and the Heltec automatically replies with a compact status line (`FH v2 Bat:..% Scan:.. AP:.. BT:.. 4/4:.. CAN:..`).

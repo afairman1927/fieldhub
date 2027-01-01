@@ -39,7 +39,9 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
     private FieldhubBleManager ble;
 
     private Switch swPhoneGps;
+    private Switch swStealthOled;
     private boolean updatingGpsSwitch = false;
+    private boolean updatingStealthSwitch = false;
     private TextView tvPhoneGpsStatus;
     private TextView tvPhoneGpsCoords;
     private TextView tvWardriveStats;
@@ -120,16 +122,33 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         gpsCard.addView(gpsBtns1);
         root.addView(gpsCard);
 
-        // Heltec Hardware telemetry card
+        // Heltec Hardware telemetry + Stealth OLED & Field Profiles card
         LinearLayout hwCard = card(ctx);
-        hwCard.addView(sectionTitle(ctx, "Heltec V4.3 R2 System Telemetry"));
+        hwCard.addView(sectionTitle(ctx, "Heltec V4.3 R2 System & Stealth Controls"));
+
+        swStealthOled = new Switch(ctx);
+        swStealthOled.setText("Stealth OLED (blank display after 3s idle; PRG wakes)");
+        swStealthOled.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        swStealthOled.setPadding(0, dp(2), 0, dp(6));
+        swStealthOled.setOnCheckedChangeListener((b, checked) -> {
+            if (!updatingStealthSwitch) ble.sendControl("fh stealth " + (checked ? "1" : "0"));
+        });
+        hwCard.addView(swStealthOled);
+
         tvHwStats = bodyText(ctx, "Waiting for device status...");
         tvHwStats.setTypeface(Typeface.MONOSPACE);
         hwCard.addView(tvHwStats);
 
+        LinearLayout hwBtns = new LinearLayout(ctx);
+        hwBtns.setOrientation(LinearLayout.HORIZONTAL);
         MaterialButton btnRefresh = actionBtn(ctx, "Refresh Status", R.color.fh_surface_alt);
         btnRefresh.setOnClickListener(v -> ble.sendControl("fh status"));
-        hwCard.addView(btnRefresh);
+        MaterialButton btnProfiles = actionBtn(ctx, "Field Profiles", R.color.fh_primary);
+        btnProfiles.setOnClickListener(v -> FieldProfilesManager.showPicker(
+                ctx, ble, (getActivity() instanceof MainActivity) ? (MainActivity) getActivity() : null));
+        hwBtns.addView(btnRefresh);
+        hwBtns.addView(btnProfiles);
+        hwCard.addView(hwBtns);
         root.addView(hwCard);
 
         // Optional Wi-Fi STA card for Reticulum UDP
@@ -250,24 +269,42 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         currentStatus = s;
         if (tvHwStats == null || getContext() == null) return;
 
+        if (swStealthOled != null) {
+            updatingStealthSwitch = true;
+            swStealthOled.setChecked(s.stealth);
+            updatingStealthSwitch = false;
+        }
+
         StringBuilder hw = new StringBuilder();
         hw.append("Board:   ").append(s.hw).append('\n');
-        hw.append("Build:   ").append(s.ver.isEmpty() ? "--" : s.ver).append('\n');
+        hw.append("Build:   ").append(s.fw).append(" (Marauder ").append(s.ver).append(")\n");
         hw.append("Scan:    ").append(s.scan.isEmpty() ? "Idle" : s.scan);
-        if (s.btPaused) {
+        if (s.wifiBridge) {
+            hw.append(" (WiFi BT: ").append(s.wifiSsid).append(')');
+        } else if (s.btPaused) {
             hw.append(" (BT pause");
             if (s.btRem > 0) hw.append(", ").append(s.btRem).append("s left");
             hw.append(')');
         }
         hw.append('\n');
-        hw.append("BT Auto: ").append(s.btTimer > 0 ? (s.btTimer + "s") : "Manual (PRG 5s)").append('\n');
+        hw.append(String.format(Locale.US,
+                "Counts:  AP:%d STA:%d BT:%d IP:%d 4/4:%d Flk:%d\n",
+                s.counts.ap, s.counts.sta, s.counts.ble, s.counts.ip, s.counts.auth4, s.counts.flock));
+        hw.append("CAN Bus: ").append(s.canActive
+                ? (s.canKbps + "k · " + s.counts.canIds + " IDs · " + s.counts.canFps + " fps (Pin 4/6)")
+                : "Idle (Header J3: CANH->Pin 4, CANL->Pin 6)").append('\n');
+        hw.append("BT Mode: ").append(s.btTimer > 0 && s.btTimer <= 60
+                ? (s.btTimer + "s countdown")
+                : ("SoftAP Wi-Fi Bridge (" + (s.btTimer == 0 ? "untimed" : (s.btTimer + "s")) + ")")).append('\n');
         if (s.batPct >= 0) {
-            hw.append(String.format(Locale.US, "Battery: %d%% (%d mV)\n", s.batPct, s.batMv));
+            hw.append(String.format(Locale.US, "Battery: %d%% (%d mV) · Safe Flush <15%%/3.45V\n", s.batPct, s.batMv));
         } else {
-            hw.append("Battery: --\n");
+            hw.append("Battery: -- (Safe Flush guard active)\n");
         }
-        hw.append(String.format(Locale.US, "Heap:    %.1f KB free\n", s.heap / 1024.0));
-        hw.append(String.format(Locale.US, "PSRAM:   %.1f KB free\n", s.psram / 1024.0));
+        hw.append("Sentry:  ").append(s.sentryOn ? "ON" : "OFF")
+                .append(" · Watchlist: ").append(s.watchCount).append('\n');
+        hw.append(String.format(Locale.US, "Heap:    %.1f KB free · PSRAM: %.1f KB free\n",
+                s.heap / 1024.0, s.psram / 1024.0));
         if (s.fsTotal > 0) {
             hw.append(String.format(Locale.US, "TempFS:  %.1f KB / %.2f MB\n",
                     s.fsUsed / 1024.0, s.fsTotal / (1024.0 * 1024.0)));

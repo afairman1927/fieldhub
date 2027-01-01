@@ -2,9 +2,13 @@
 #include "fieldhub_heltec_ui.h"
 #include "fh_oled_carousel.h"
 #include "fh_portal_sync.h"
+#include "fh_wifi_bridge.h"
+#include "fh_canbus.h"
+#include "fh_watchlist.h"
 #include "oui_db.h"
 #include "net.h"
 #include "WiFiScan.h"
+#include "Buffer.h"
 #include "settings.h"
 #include "ReconMission.h"
 #if defined(HAS_CSI_MOTION)
@@ -30,10 +34,17 @@
 #include <WiFi.h>
 
 extern WiFiScan wifi_scan_obj;
+extern Buffer buffer_obj;
 extern Settings settings_obj;
 extern ReconMission recon_obj;
+extern LinkedList<AccessPoint>* access_points;
+extern LinkedList<Station>* stations;
+extern LinkedList<BleDevice>* ble_devices;
+extern LinkedList<IPAddress>* ipList;
+extern LinkedList<ProbeReqSsid>* probe_req_ssids;
 
 static constexpr int FH_MACRO_SLOTS = 6;
+static const char* FH_FW_VERSION = "v2.0.0-beta.1";
 
 CliIO cliIO;
 
@@ -41,20 +52,29 @@ static Preferences fhPrefs;
 
 static String fhNote = "Ready";
 static String fhActiveScanName = "";
+static String fhFocusedTarget = "";
 static bool fhBleInitialized = false;
 static bool fhBleSuspended = false;
-static uint32_t fhBtDefaultTimerSec = 45;
+static uint32_t fhBtDefaultTimerSec = 60;
+static int32_t fhPendingBtDurSec = -1;
 static uint32_t fhBtAutoStopAt = 0;
 static uint32_t fhLastNetSeq = 0;
 static volatile bool fhJustConnected = false;
 static uint32_t fhConnectedAtMs = 0;
 static uint8_t fhLastScanMode = WIFI_SCAN_OFF;
 
+// v2.0.0 monitors: 4/4 Auth capture, Foxhunt live RSSI, Low-battery safe flush
+static uint32_t fhLastAuth4Count = 0;
+static bool fhLastFoxActive = false;
+static uint32_t fhLowBatSinceMs = 0;
+static bool fhLowBatFlushed = false;
+static bool fhLastWifiClient = false;
+
 // Macro execution state
 static String fhMacroQueue;
 static uint32_t fhMacroNextAt = 0;
 
-// Raw incoming line accumulator (from BLE CMD + USB CDC)
+// Raw incoming line accumulator (from BLE CMD + Wi-Fi Bridge + USB CDC)
 static String fhPartialLine;
 
 // Active binary file download state over BLE DATA characteristic
@@ -65,6 +85,10 @@ static uint32_t fhDlOffset = 0;
 static uint32_t fhDlCrc = 0;
 static bool fhDlActive = false;
 static uint32_t fhDlLastChunkMs = 0;
+
+static bool fhHasTransport() {
+  return (cliIO.linked && !fhBleSuspended) || fhWifiBridgeClientConnected();
+}
 
 static uint32_t crc32Update(uint32_t crc, const uint8_t* p, size_t n) {
   crc = ~crc;
@@ -79,6 +103,7 @@ static bool isInternalPath(const String& p) {
   if (p == "/settings.json") return true;
   if (p == "/oui_db.csv" || p == "/oui_db.csv.tmp") return true;
   if (p == "/protected_macs.txt" || p == "/protected_macs.txt.tmp") return true;
+  if (p == "/watchlist.txt") return true;
   if (p == "/portals" || p.startsWith("/portals/")) return true;
   if (p == "/known_store" || p.startsWith("/known_store/")) return true;
   if (p == "/path_store" || p.startsWith("/path_store/")) return true;
@@ -88,7 +113,10 @@ static bool isInternalPath(const String& p) {
 }
 
 static String scanModeLabel(uint8_t mode) {
-  if (mode == WIFI_SCAN_OFF) return "";
+  if (mode == WIFI_SCAN_OFF) {
+    if (fhCanIsActive()) return "can_" + String(fhCanKbps()) + "k";
+    return "";
+  }
   if (mode == WIFI_SCAN_EVIL_PORTAL) return "portal";
   if (fhActiveScanName.length()) return fhActiveScanName;
   return "mode_" + String(mode);
@@ -149,27 +177,50 @@ static void startBleServer() {
   cliIO.suspended = false;
 }
 
-// ---------- BT Scan Pause / Resume Hooks ----------
+// ---------- BT Scan Pause / Temporary SoftAP Wi-Fi Bridge / Resume Hooks ----------
 void fieldhubBleSuspendForBt(const char* reason) {
   if (!fhBleInitialized || fhBleSuspended) return;
 
-  String msg = String("[FIELDHUB] Pausing phone BLE for ") + (reason ? reason : "BT scan");
-  if (fhBtDefaultTimerSec > 0) {
-    msg += " (auto-stop in " + String(fhBtDefaultTimerSec) + "s; or hold PRG 5s)";
-  } else {
-    msg += " (hold PRG 5s to stop and reconnect)";
+  uint32_t effDur = (fhPendingBtDurSec >= 0) ? (uint32_t)fhPendingBtDurSec : fhBtDefaultTimerSec;
+  fhPendingBtDurSec = -1;
+
+  bool useWifiBridge = (effDur == 0 || effDur > 60);
+
+  if (useWifiBridge) {
+    String apSsid, apPass, apIp;
+    if (fhWifiBridgeStart(apSsid, apPass, apIp)) {
+      cliIO.println("[FIELDHUB] Long/untimed BT scan -> SoftAP Wi-Fi bridge " + apSsid + " (" + apIp + ":" + String(FH_WIFI_BRIDGE_PORT) + ")");
+      String ev = "@FH:EVENT:{\"type\":\"wifi_bridge\",\"ssid\":" + jsonStr(apSsid) +
+                  ",\"pass\":" + jsonStr(apPass) +
+                  ",\"ip\":" + jsonStr(apIp) +
+                  ",\"port\":" + String(FH_WIFI_BRIDGE_PORT) +
+                  ",\"reason\":" + jsonStr(reason ? String(reason) : String("bt")) +
+                  ",\"timeout\":" + String(effDur) + "}";
+      cliIO.sendCtrlLine(ev);
+      for (int i = 0; i < 12; i++) {
+        cliIO.flush();
+        delay(20);
+      }
+      fhCarouselShowToast("WiFi BT: " + apSsid.substring(9), 2200);
+    } else {
+      useWifiBridge = false;
+    }
   }
-  cliIO.println(msg);
 
-  String ev = String("@FH:EVENT:{\"type\":\"bt_pause\",\"reason\":") +
-              jsonStr(reason ? String(reason) : String("bt")) +
-              ",\"timeout\":" + String(fhBtDefaultTimerSec) + "}";
-  cliIO.sendCtrlLine(ev);
-
-  // Give BLE notifications a brief window to reach the phone before tearing down NimBLE.
-  for (int i = 0; i < 6; i++) {
-    cliIO.flush();
-    delay(20);
+  if (!useWifiBridge) {
+    uint32_t cdSec = (effDur > 0 && effDur <= 60) ? effDur : 60;
+    effDur = cdSec;
+    cliIO.println("[FIELDHUB] Pausing phone BLE for " + String(reason ? reason : "BT scan") +
+                  " (countdown " + String(cdSec) + "s; or hold PRG 5s)");
+    String ev = String("@FH:EVENT:{\"type\":\"bt_pause\",\"mode\":\"countdown\",\"reason\":") +
+                jsonStr(reason ? String(reason) : String("bt")) +
+                ",\"timeout\":" + String(cdSec) + "}";
+    cliIO.sendCtrlLine(ev);
+    for (int i = 0; i < 8; i++) {
+      cliIO.flush();
+      delay(20);
+    }
+    fhCarouselShowToast("BT " + String(cdSec) + "s Countdown", 1800);
   }
 
   if (fhDlActive) {
@@ -187,16 +238,28 @@ void fieldhubBleSuspendForBt(const char* reason) {
   NimBLEDevice::deinit(true);
   delay(30);
 
-  if (fhBtDefaultTimerSec > 0 && fhBtAutoStopAt == 0) {
-    fhBtAutoStopAt = millis() + fhBtDefaultTimerSec * 1000UL;
+  if (effDur > 0) {
+    fhBtAutoStopAt = millis() + effDur * 1000UL;
+  } else {
+    fhBtAutoStopAt = 0;
   }
-  fhNote = "BT active";
-  fhCarouselShowToast("BT Scan Active", 1800);
+  fhNote = useWifiBridge ? "WiFi BT Bridge" : "BT countdown";
 }
 
 void fieldhubBleResumeAfterBt() {
   if (!fhBleInitialized || !fhBleSuspended) return;
   fhBtAutoStopAt = 0;
+
+  if (fhWifiBridgeActive()) {
+    if (fhWifiBridgeClientConnected()) {
+      String bye = "@FH:EVENT:{\"type\":\"wifi_bridge_end\"}\n";
+      fhWifiBridgeWrite((const uint8_t*)bye.c_str(), bye.length());
+      delay(80);
+    }
+    fhWifiBridgeStop();
+    fhLastWifiClient = false;
+  }
+
   fhBleSuspended = false;
   delay(40);
   startBleServer();
@@ -210,6 +273,8 @@ bool fieldhubHasActiveTransfer() { return fhDlActive || fhUploadActive(); }
 
 // ---------- Telemetry & File Listing Helpers ----------
 static void emitStatusJson() {
+  if (!fhHasTransport()) return;
+
   bool gpsFix = false;
   int gpsSats = 0;
   String gpsLat = "0", gpsLon = "0", gpsDt = "";
@@ -245,14 +310,38 @@ static void emitStatusJson() {
     btRem = (fhBtAutoStopAt - millis()) / 1000UL;
   }
 
+  int chHist[13] = {0};
+  int apCnt = access_points ? access_points->size() : 0;
+  if (access_points) {
+    for (int i = 0; i < apCnt; i++) {
+      uint8_t ch = access_points->get(i).channel;
+      if (ch >= 1 && ch <= 13) chHist[ch - 1]++;
+    }
+  }
+  int staCnt = stations ? stations->size() : 0;
+  int bleCnt = ble_devices ? ble_devices->size() : 0;
+  int ipCnt  = ipList ? ipList->size() : 0;
+  int prbCnt = probe_req_ssids ? probe_req_ssids->size() : 0;
+  uint32_t auth4 = wifi_scan_obj.getCompleteEapol();
+
   String j = "@FH:STATUS:{";
   j += "\"hw\":" + jsonStr(HARDWARE_NAME);
+  j += ",\"fw\":" + jsonStr(FH_FW_VERSION);
   j += ",\"ver\":" + jsonStr(MARAUDER_VERSION);
   j += ",\"scanMode\":" + String(wifi_scan_obj.currentScanMode);
   j += ",\"scan\":" + jsonStr(scanModeLabel(wifi_scan_obj.currentScanMode));
   j += ",\"btPaused\":" + String(fhBleSuspended ? "true" : "false");
+  j += ",\"wifiBridge\":" + String(fhWifiBridgeActive() ? "true" : "false");
+  j += ",\"wifiSsid\":" + jsonStr(fhWifiBridgeSsid());
   j += ",\"btTimer\":" + String(fhBtDefaultTimerSec);
   j += ",\"btRem\":" + String(btRem);
+  j += ",\"stealth\":" + String(fhCarouselIsStealth() ? "true" : "false");
+  j += ",\"canActive\":" + String(fhCanIsActive() ? "true" : "false");
+  j += ",\"canKbps\":" + String(fhCanKbps());
+  j += ",\"watchCount\":" + String((unsigned)fhWatchCount());
+  j += ",\"sentryOn\":" + String(fhSentryEnabled() ? "true" : "false");
+  j += ",\"sentryPeer\":" + jsonStr(fhSentryPeer());
+  j += ",\"focus\":" + jsonStr(fhFocusedTarget);
   j += ",\"batPct\":" + String(batPct);
   j += ",\"batMv\":" + String(batMv);
   j += ",\"gpsOk\":" + String(gpsPresent ? "true" : "false");
@@ -271,7 +360,23 @@ static void emitStatusJson() {
   j += ",\"wifiIp\":" + jsonStr(WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String(""));
   j += ",\"rns\":" + jsonStr(netSummary());
   j += ",\"note\":" + jsonStr(fhNote);
-  j += "}";
+  j += ",\"counts\":{\"ap\":" + String(apCnt) +
+       ",\"sta\":" + String(staCnt) +
+       ",\"ble\":" + String(bleCnt) +
+       ",\"ip\":" + String(ipCnt) +
+       ",\"probe\":" + String(prbCnt) +
+       ",\"bcn\":" + String(wifi_scan_obj.beacon_frames) +
+       ",\"mgmt\":" + String(wifi_scan_obj.mgmt_frames) +
+       ",\"data\":" + String(wifi_scan_obj.data_frames) +
+       ",\"eapol\":" + String(wifi_scan_obj.eapol_frames) +
+       ",\"auth4\":" + String(auth4) +
+       ",\"flock\":" + String(wifi_scan_obj.flock_devices) +
+       ",\"rid\":" + String((unsigned)wifi_scan_obj.remoteIdCount()) +
+       ",\"canIds\":" + String(fhCanUniqueCount()) +
+       ",\"canFps\":" + String(fhCanFps()) + "}";
+  j += ",\"chHist\":[";
+  for (int c = 0; c < 13; c++) j += String(c ? "," : "") + String(chHist[c]);
+  j += "]}";
   cliIO.sendCtrlLine(j);
 }
 
@@ -412,8 +517,8 @@ static void dispatchToMarauder(String line) {
   line.trim();
   if (!line.length()) return;
 
-  // Extract optional "--dur <sec>" per-command BT auto-stop timer without colliding
-  // with Marauder's own "-t <type|index>" flags (e.g. "sniffbt -t flock --dur 60").
+  // Extract optional "--dur <sec>" per-command BT timer (0 = untimed Wi-Fi bridge, 1..60 = countdown, >60 = Wi-Fi bridge)
+  // without colliding with Marauder's own "-t <type|index>" flags (e.g. "sniffbt -t flock --dur 60").
   String low = line;
   low.toLowerCase();
   int durIdx = low.indexOf(" --dur ");
@@ -423,8 +528,8 @@ static void dispatchToMarauder(String line) {
     int sp = tail.indexOf(' ');
     String secStr = sp > 0 ? tail.substring(0, sp) : tail;
     long sec = secStr.toInt();
-    if (sec >= 5 && sec <= 3600) {
-      fhBtAutoStopAt = millis() + (uint32_t)sec * 1000UL;
+    if (sec >= 0 && sec <= 3600) {
+      fhPendingBtDurSec = (int32_t)sec;
       String cleaned = line.substring(0, durIdx);
       if (sp > 0) cleaned += tail.substring(sp);
       line = cleaned;
@@ -786,10 +891,187 @@ static void handleControlCommand(const String& raw) {
     fhNote = "WiFi off";
     fhCarouselShowToast("WiFi Off");
     cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"wifi_off\"}");
+  } else if (verb == "results") {
+    fhCarouselEmitScanResults();
+  } else if (verb == "focus") {
+    // fh focus <ap|sta|ble|ip|clear> [index|mac|ip]
+    int sp2 = args.indexOf(' ');
+    String kind = (sp2 < 0) ? args : args.substring(0, sp2);
+    String val = (sp2 < 0) ? String("") : args.substring(sp2 + 1);
+    kind.toLowerCase(); kind.trim(); val.trim();
+    if (kind == "clear" || kind == "none" || !kind.length()) {
+      fhFocusedTarget = "";
+      fhCarouselShowToast("Focus Cleared");
+      cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"focus\",\"target\":\"\"}");
+      fhCarouselEmitScanResults();
+    } else if (kind == "ap" && access_points) {
+      int idx = val.toInt();
+      if (idx >= 0 && idx < access_points->size()) {
+        for (int i = 0; i < access_points->size(); i++) {
+          AccessPoint ap = access_points->get(i);
+          ap.selected = (i == idx);
+          access_points->set(i, ap);
+        }
+        AccessPoint sel = access_points->get(idx);
+        char mb[18];
+        snprintf(mb, sizeof(mb), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 sel.bssid[0], sel.bssid[1], sel.bssid[2], sel.bssid[3], sel.bssid[4], sel.bssid[5]);
+        fhFocusedTarget = sel.essid.length() ? sel.essid : String(mb);
+        fhCarouselShowToast("Focus: " + fhFocusedTarget.substring(0, 14));
+        cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"focus\",\"kind\":\"ap\",\"index\":" + String(idx) +
+                           ",\"target\":" + jsonStr(fhFocusedTarget) + ",\"mac\":" + jsonStr(String(mb)) + "}");
+        fhCarouselEmitScanResults();
+        fhCarouselEmitTargets();
+      } else {
+        cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"focus\",\"msg\":\"Invalid AP index\"}");
+      }
+    } else if (kind == "sta" && stations) {
+      int idx = val.toInt();
+      if (idx >= 0 && idx < stations->size()) {
+        for (int i = 0; i < stations->size(); i++) {
+          Station st = stations->get(i);
+          st.selected = (i == idx);
+          stations->set(i, st);
+        }
+        Station sel = stations->get(idx);
+        char mb[18];
+        snprintf(mb, sizeof(mb), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 sel.mac[0], sel.mac[1], sel.mac[2], sel.mac[3], sel.mac[4], sel.mac[5]);
+        fhFocusedTarget = String(mb);
+        fhCarouselShowToast("Focus STA: " + fhFocusedTarget.substring(9));
+        cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"focus\",\"kind\":\"sta\",\"index\":" + String(idx) +
+                           ",\"target\":" + jsonStr(fhFocusedTarget) + "}");
+        fhCarouselEmitScanResults();
+      } else {
+        cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"focus\",\"msg\":\"Invalid STA index\"}");
+      }
+    } else if (kind == "ble" && ble_devices) {
+      int idx = val.toInt();
+      if (idx >= 0 && idx < ble_devices->size()) {
+        for (int i = 0; i < ble_devices->size(); i++) {
+          BleDevice bd = ble_devices->get(i);
+          bd.selected = (i == idx);
+          ble_devices->set(i, bd);
+        }
+        BleDevice sel = ble_devices->get(idx);
+        char mb[18];
+        snprintf(mb, sizeof(mb), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 sel.mac[0], sel.mac[1], sel.mac[2], sel.mac[3], sel.mac[4], sel.mac[5]);
+        fhFocusedTarget = sel.name.length() ? sel.name : String(mb);
+        fhCarouselShowToast("Focus BLE: " + fhFocusedTarget.substring(0, 10));
+        cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"focus\",\"kind\":\"ble\",\"index\":" + String(idx) +
+                           ",\"target\":" + jsonStr(fhFocusedTarget) + ",\"mac\":" + jsonStr(String(mb)) + "}");
+        fhCarouselEmitScanResults();
+      } else {
+        cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"focus\",\"msg\":\"Invalid BLE index\"}");
+      }
+    } else if (kind == "ip" && val.length()) {
+      fhFocusedTarget = val;
+      fhCarouselShowToast("Focus IP: " + val.substring(0, 12));
+      cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"focus\",\"kind\":\"ip\",\"target\":" + jsonStr(val) + "}");
+      fhCarouselEmitScanResults();
+    } else {
+      cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"focus\",\"msg\":\"Usage: fh focus <ap|sta|ble|ip|clear> <id>\"}");
+    }
+  } else if (verb == "stealth") {
+    bool en = args.toInt() != 0;
+    fhPrefs.putBool("stealth", en);
+    fhCarouselSetStealth(en);
+    fhCarouselEmitUi("app");
+    emitStatusJson();
+    cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"stealth\",\"on\":" + String(en ? "true" : "false") + "}");
+  } else if (verb == "watch") {
+    // fh watch <mac|oui|ssid> <0|1> [label]
+    int sp2 = args.indexOf(' ');
+    if (sp2 <= 0) {
+      cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"watch\",\"msg\":\"Usage: fh watch <key> <0|1> [label]\"}");
+      return;
+    }
+    String key = args.substring(0, sp2);
+    String rest = args.substring(sp2 + 1); rest.trim();
+    int sp3 = rest.indexOf(' ');
+    int flag = (sp3 < 0) ? rest.toInt() : rest.substring(0, sp3).toInt();
+    String label = (sp3 < 0) ? String("") : rest.substring(sp3 + 1);
+    label.trim();
+    if (fhWatchAddOrRemove(key, flag != 0, label)) {
+      fhCarouselShowToast(flag ? "Watch Added" : "Watch Removed");
+      fhWatchlistEmitJson();
+      fhCarouselEmitScanResults();
+      cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"watch\",\"key\":" + jsonStr(key) +
+                         ",\"on\":" + String(flag ? "true" : "false") + "}");
+    } else {
+      cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"watch\",\"msg\":\"Watchlist full or invalid key\"}");
+    }
+  } else if (verb == "watchlist") {
+    fhWatchlistEmitJson();
+  } else if (verb == "sentry") {
+    // fh sentry <0|1> [peer32hex|clear]
+    int sp2 = args.indexOf(' ');
+    int flag = (sp2 < 0) ? args.toInt() : args.substring(0, sp2).toInt();
+    String peer = (sp2 < 0) ? fhSentryPeer() : args.substring(sp2 + 1);
+    fhSentrySet(flag != 0, peer);
+    fhCarouselShowToast(flag ? "LoRa Sentry ON" : "LoRa Sentry OFF");
+    fhWatchlistEmitJson();
+    emitStatusJson();
+    cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"sentry\",\"on\":" + String(fhSentryEnabled() ? "true" : "false") +
+                       ",\"peer\":" + jsonStr(fhSentryPeer()) + "}");
+  } else if (verb == "can") {
+    // fh can start <kbps> [listen|obd] | obd [kbps] | stop | status | filter <hex|clear> | pinout
+    int sp2 = args.indexOf(' ');
+    String sub = (sp2 < 0) ? args : args.substring(0, sp2);
+    String rest = (sp2 < 0) ? String("") : args.substring(sp2 + 1);
+    sub.toLowerCase(); sub.trim(); rest.trim();
+    if (sub == "start") {
+      int sp3 = rest.indexOf(' ');
+      uint32_t kbps = rest.length() ? (uint32_t)((sp3 < 0 ? rest : rest.substring(0, sp3)).toInt()) : 500;
+      String modeStr = (sp3 < 0) ? String("listen") : rest.substring(sp3 + 1);
+      modeStr.toLowerCase(); modeStr.trim();
+      bool obd = (modeStr == "obd");
+      String err;
+      if (fhCanStart(kbps, obd, err)) {
+        fhCarouselShowToast("CAN " + String(fhCanKbps()) + (obd ? "k OBD" : "k RX"));
+        fhCanEmitJson();
+        emitStatusJson();
+        cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"can\",\"kbps\":" + String(fhCanKbps()) +
+                           ",\"mode\":" + jsonStr(obd ? "obd" : "listen") + "}");
+      } else {
+        cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"can\",\"msg\":" + jsonStr(err) + "}");
+      }
+    } else if (sub == "obd") {
+      uint32_t kbps = rest.length() ? (uint32_t)rest.toInt() : 500;
+      String err;
+      if (fhCanStart(kbps, true, err)) {
+        fhCarouselShowToast("OBD-II Read " + String(fhCanKbps()) + "k");
+        fhCanEmitJson();
+        emitStatusJson();
+        cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"can\",\"kbps\":" + String(fhCanKbps()) + ",\"mode\":\"obd\"}");
+      } else {
+        cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"can\",\"msg\":" + jsonStr(err) + "}");
+      }
+    } else if (sub == "stop") {
+      fhCanStop();
+      fhCarouselShowToast("CAN Stopped");
+      fhCanEmitJson();
+      emitStatusJson();
+      cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"can\",\"active\":false}");
+    } else if (sub == "filter") {
+      fhCanSetFilter(rest);
+      String flt = fhCanFilterHex();
+      fhCarouselShowToast(flt.length() ? ("CAN Flt 0x" + flt) : "CAN Filter Off");
+      fhCanEmitJson();
+      cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"can\",\"filter\":" + jsonStr(flt) + "}");
+    } else if (sub == "pinout") {
+      fhCarouselShowCanPinout();
+      fhCanEmitJson();
+      cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"can\",\"txPin\":4,\"rxPin\":6}");
+    } else {
+      fhCanEmitJson();
+    }
   } else if (verb == "stop") {
     fhMacroQueue = "";
     abortDownload();
     fhBtAutoStopAt = 0;
+    fhCanStop();
     if (recon_obj.active()) recon_obj.stop();
     #if defined(HAS_CSI_MOTION)
       if (csi_motion_obj.active()) csi_motion_obj.stop();
@@ -851,8 +1133,10 @@ static void serviceMacros() {
 static void stopAllFirmwareScans() {
   fhMacroQueue = "";
   fhBtAutoStopAt = 0;
+  fhPendingBtDurSec = -1;
   abortDownload();
   fhUploadAbort();
+  fhCanStop();
   if (recon_obj.active()) recon_obj.stop();
   #if defined(HAS_CSI_MOTION)
     if (csi_motion_obj.active()) csi_motion_obj.stop();
@@ -876,6 +1160,8 @@ uint32_t fieldhubBtRemainingSec() {
   return 0;
 }
 String fieldhubActiveScanLabel() { return scanModeLabel(wifi_scan_obj.currentScanMode); }
+String fieldhubFocusedTarget() { return fhFocusedTarget; }
+void fieldhubSaveStealth(bool enabled) { fhPrefs.putBool("stealth", enabled); }
 bool fieldhubIsDownloadActive() { return fhDlActive; }
 uint8_t fieldhubDownloadPercent() {
   return fhDlSize ? (uint8_t)((fhDlOffset * 100UL) / fhDlSize) : 0;
@@ -889,7 +1175,9 @@ void fieldhubUiBegin() {
   #endif
 
   fhPrefs.begin("fh-ui", false);
-  fhBtDefaultTimerSec = fhPrefs.getUInt("bt_timer", 45);
+  fhBtDefaultTimerSec = fhPrefs.getUInt("bt_timer", 60);
+  bool savedStealth = fhPrefs.getBool("stealth", false);
+
   // Seed default passive/diagnostic macros on first boot if empty
   if (!macroName(0).length() && !macroCmds(0).length()) {
     fhPrefs.putString("n0", "Quick Recon");
@@ -907,22 +1195,125 @@ void fieldhubUiBegin() {
   }
 
   fhPortalSyncBegin();
+  fhCanBegin();
+  fhWatchlistBegin();
   fhCarouselBegin();
+  if (savedStealth) fhCarouselSetStealth(true);
   startBleServer();
   fhBleInitialized = true;
+}
+
+static void serviceAuth4Monitor(uint32_t now) {
+  static uint32_t lastCheck = 0;
+  if (now - lastCheck < 250) return;
+  lastCheck = now;
+
+  uint32_t total = wifi_scan_obj.getCompleteEapol();
+  if (total == 0) {
+    fhLastAuth4Count = 0;
+    return;
+  }
+  if (total > fhLastAuth4Count) {
+    fhLastAuth4Count = total;
+    String hitSsid = "Captured AP";
+    String hitBssid = "";
+    if (access_points) {
+      for (int i = access_points->size() - 1; i >= 0; i--) {
+        AccessPoint ap = access_points->get(i);
+        if (ap.has_msg_1 && ap.has_msg_2 && ap.has_msg_3 && ap.has_msg_4) {
+          hitSsid = ap.essid.length() ? ap.essid : String("<hidden>");
+          char mb[18];
+          snprintf(mb, sizeof(mb), "%02X:%02X:%02X:%02X:%02X:%02X",
+                   ap.bssid[0], ap.bssid[1], ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
+          hitBssid = String(mb);
+          break;
+        }
+      }
+    }
+    fhCarouselTriggerAuthAlert(hitSsid, hitBssid, total);
+    cliIO.println("[FIELDHUB] *** 4/4 AUTH HANDSHAKE OBTAINED: " + hitSsid + " (" + hitBssid + ") [#" + String(total) + "] ***");
+    if (fhHasTransport()) {
+      String ev = "@FH:EVENT:{\"type\":\"auth_4of4\",\"ssid\":" + jsonStr(hitSsid) +
+                  ",\"bssid\":" + jsonStr(hitBssid) + ",\"total\":" + String(total) + "}";
+      cliIO.sendCtrlLine(ev);
+    }
+    fhSentryNotifyEvent("AUTH4", hitBssid.length() ? hitBssid : hitSsid, hitSsid + " 4/4 OK");
+  }
+}
+
+static void serviceFoxHuntTelemetry(uint32_t now) {
+  static uint32_t lastFoxEmit = 0;
+  bool active = wifi_scan_obj.fox_hunt_target.active;
+  if (active && (now - lastFoxEmit >= 250)) {
+    lastFoxEmit = now;
+    fhLastFoxActive = true;
+    if (fhHasTransport()) {
+      char mb[18];
+      const uint8_t* m = wifi_scan_obj.fox_hunt_target.mac;
+      snprintf(mb, sizeof(mb), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+      int rssi = wifi_scan_obj.fox_hunt_target.rssi;
+      int pct = constrain(map(rssi, -100, -30, 0, 100), 0, 100);
+      String j = "@FH:FOXHUNT:{\"active\":true,\"name\":" + jsonStr(wifi_scan_obj.fox_hunt_target.name) +
+                 ",\"mac\":" + jsonStr(String(mb)) +
+                 ",\"rssi\":" + String(rssi) +
+                 ",\"pct\":" + String(pct) +
+                 ",\"ch\":" + String(wifi_scan_obj.fox_hunt_target.channel) +
+                 ",\"bt\":" + String(wifi_scan_obj.fox_hunt_target.bluetooth ? "true" : "false") + "}";
+      cliIO.sendCtrlLine(j);
+    }
+  } else if (!active && fhLastFoxActive) {
+    fhLastFoxActive = false;
+    if (fhHasTransport()) cliIO.sendCtrlLine("@FH:FOXHUNT:{\"active\":false}");
+  }
+}
+
+static void serviceLowBatteryGuard(uint32_t now) {
+  #ifdef HAS_BATTERY
+    static uint32_t lastCheck = 0;
+    if (now - lastCheck < 2000) return;
+    lastCheck = now;
+    int mv = battery_obj.getBatteryMillivolts();
+    int pct = battery_obj.battery_level;
+    // Trigger only when running on an actual LiPo cell (2.6V < Vbat <= 3.45V or <= 15%)
+    bool isLow = (mv > 2600 && mv <= 3450) || (mv > 2600 && pct >= 0 && pct <= 15);
+    if (isLow) {
+      if (fhLowBatSinceMs == 0) fhLowBatSinceMs = now;
+      if (!fhLowBatFlushed && (now - fhLowBatSinceMs >= 10000)) {
+        fhLowBatFlushed = true;
+        buffer_obj.save();
+        stopAllFirmwareScans();
+        fhCarouselShowToast("LOW BAT SAFE FLUSH", 4000);
+        cliIO.println("[FIELDHUB] Low battery (" + String(pct) + "%, " + String(mv) + "mV) — capture buffers flushed safely.");
+        if (fhHasTransport()) {
+          cliIO.sendCtrlLine("@FH:EVENT:{\"type\":\"low_bat\",\"pct\":" + String(pct) + ",\"mv\":" + String(mv) + "}");
+        }
+      }
+    } else {
+      fhLowBatSinceMs = 0;
+      if (mv >= 3650 || pct >= 25) fhLowBatFlushed = false;
+    }
+  #else
+    (void)now;
+  #endif
 }
 
 void fieldhubUiService() {
   static uint32_t lastFlush = 0, lastStatus = 0, lastLed = 0;
   uint32_t now = millis();
 
+  fhWifiBridgeService();
+  fhCanService();
+  fhWatchlistService();
   fhCarouselService();
   serviceInput();
   serviceMacros();
   serviceDownload();
+  serviceAuth4Monitor(now);
+  serviceFoxHuntTelemetry(now);
+  serviceLowBatteryGuard(now);
 
-  // Yield Reticulum Wi-Fi UDP while Marauder or Portal owns the Wi-Fi interface.
-  netSetWifiBusy(wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF);
+  // Yield Reticulum Wi-Fi UDP while Marauder, Portal, or SoftAP BT Bridge owns Wi-Fi.
+  netSetWifiBusy((wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF) || fhWifiBridgeActive());
 
   // Timed auto-stop for BT scans so the BLE phone link automatically resumes.
   if (fhBtAutoStopAt != 0 && (int32_t)(now - fhBtAutoStopAt) >= 0) {
@@ -934,7 +1325,7 @@ void fieldhubUiService() {
     uint8_t prev = fhLastScanMode;
     fhLastScanMode = wifi_scan_obj.currentScanMode;
     fhCarouselForceRedraw();
-    if (cliIO.linked && !fhBleSuspended) {
+    if (fhHasTransport()) {
       emitStatusJson();
       fhCarouselEmitUi("board");
       if (prev == WIFI_SCAN_EVIL_PORTAL || fhLastScanMode == WIFI_SCAN_EVIL_PORTAL) {
@@ -942,6 +1333,7 @@ void fieldhubUiService() {
       }
       if (fhLastScanMode == WIFI_SCAN_OFF) {
         fhCarouselEmitTargets();
+        fhCarouselEmitScanResults();
       }
     }
   }
@@ -951,9 +1343,22 @@ void fieldhubUiService() {
     cliIO.flush();
   }
 
-  // Push fresh UI, portal, target, and Reticulum state on connect and on events.
-  if (cliIO.linked && !fhBleSuspended) {
-    if (fhJustConnected && (now - fhConnectedAtMs >= 350)) {
+  // Push fresh state when Wi-Fi BT Bridge client first connects
+  bool wifiLinked = fhWifiBridgeClientConnected();
+  if (wifiLinked && !fhLastWifiClient) {
+    fhLastWifiClient = true;
+    emitStatusJson();
+    fhCarouselEmitUi("board");
+    fhCarouselEmitScanResults();
+    fhWatchlistEmitJson();
+    fhCanEmitJson();
+  } else if (!wifiLinked) {
+    fhLastWifiClient = false;
+  }
+
+  // Push fresh UI, portal, target, CAN, Watchlist, and Reticulum state on connect & interval.
+  if (fhHasTransport()) {
+    if (cliIO.linked && !fhBleSuspended && fhJustConnected && (now - fhConnectedAtMs >= 350)) {
       fhJustConnected = false;
       fhCarouselShowToast("Phone Linked", 1600);
       emitStatusJson();
@@ -961,6 +1366,9 @@ void fieldhubUiService() {
       fhPortalEmitJson();
       fhCarouselEmitUi("board");
       fhCarouselEmitTargets();
+      fhCarouselEmitScanResults();
+      fhWatchlistEmitJson();
+      fhCanEmitJson();
     }
     uint32_t seq = netChangeSeq();
     if (seq != fhLastNetSeq) {
@@ -977,8 +1385,9 @@ void fieldhubUiService() {
     if (now - lastLed >= 1000) {
       lastLed = now;
       bool ledEn = settings_obj.loadSetting<bool>("EnableLED");
-      bool active = (wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF) || fhDlActive || fhUploadActive();
+      bool active = (wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF) || fhDlActive || fhUploadActive() || fhCanIsActive();
       digitalWrite(HELTEC_LED_PIN, (ledEn && active) ? !digitalRead(HELTEC_LED_PIN) : LOW);
     }
   #endif
 }
+
