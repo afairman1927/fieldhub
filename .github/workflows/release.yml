@@ -103,9 +103,30 @@ jobs:
           if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           fi
+          cat <<'EOF' > /tmp/ci_maven_mirror.init.gradle
+          def rewriteRepos = { repos ->
+              repos.all { repo ->
+                  if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                      def u = repo.url.toString()
+                      if (u.contains('repo.maven.apache.org/maven2') || u.contains('repo1.maven.org/maven2')) {
+                          repo.url = new URI('https://maven-central.storage-download.googleapis.com/maven2')
+                      }
+                  }
+              }
+          }
+          settingsEvaluated { settings ->
+              rewriteRepos(settings.pluginManagement.repositories)
+              rewriteRepos(settings.dependencyResolutionManagement.repositories)
+          }
+          allprojects { proj ->
+              rewriteRepos(proj.buildscript.repositories)
+              rewriteRepos(proj.repositories)
+          }
+          EOF
           cd heltec-ble/android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --console=plain
+          ./gradlew --init-script /tmp/ci_maven_mirror.init.gradle assembleRelease --no-daemon --console=plain
+          rm -f /tmp/ci_maven_mirror.init.gradle
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/FIELDHUB-${{ steps.meta.outputs.tag }}-android.apk"
           ls -lh "dist/FIELDHUB-${{ steps.meta.outputs.tag }}-android.apk"
