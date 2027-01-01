@@ -578,7 +578,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         tvBtTimer.setOnClickListener(v -> showBtTimerPicker());
         row.addView(tvBtTimer);
 
-        MaterialButton mWifiBt = smallBtn(ctx, "Sniff BT (WiFi Bridge)", R.color.fh_primary);
+        MaterialButton mWifiBt = smallBtn(ctx, "Sniff All BT (Live)", R.color.fh_primary);
         mWifiBt.setOnClickListener(v -> ble.sendCliCommand("sniffbt", true));
         MaterialButton mSweep = smallBtn(ctx, "Macro: Flock+Tag", R.color.fh_green);
         mSweep.setOnClickListener(v -> ble.sendControl("fh macro_run 3"));
@@ -593,9 +593,8 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     }
 
     private String formatBtTimerLabel(int sec) {
-        if (sec == 0) return "BT Mode: WiFi Bridge (Untimed)";
-        if (sec > 60) return "BT Mode: WiFi Bridge (" + sec + "s)";
-        return "BT Countdown: " + sec + "s";
+        if (sec == 0) return "BT Mode: Live BLE (Untimed)";
+        return "BT Auto-Stop: " + sec + "s (Live BLE)";
     }
 
     // ---------- Category 4: Portals (/portals/ HTML Manager) ----------
@@ -1329,15 +1328,15 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private void showBtTimerPicker() {
         final int[] options = {0, 20, 30, 45, 60, 120, 300};
         String[] labels = {
-                "Untimed — Auto SoftAP Wi-Fi Bridge (Default · live until STOP)",
-                "20s — BLE Countdown (auto-reconnect)",
-                "30s — BLE Countdown (auto-reconnect)",
-                "45s — BLE Countdown (auto-reconnect)",
-                "60s — BLE Countdown (auto-reconnect)",
-                "120s — Auto SoftAP Wi-Fi Bridge (>60s)",
-                "300s — Auto SoftAP Wi-Fi Bridge (>60s)"
+                "Untimed — Live Concurrent BLE (Default · runs until STOP)",
+                "20s — Auto-Stop Timer (BLE stays live)",
+                "30s — Auto-Stop Timer (BLE stays live)",
+                "45s — Auto-Stop Timer (BLE stays live)",
+                "60s — Auto-Stop Timer (BLE stays live)",
+                "120s — Auto-Stop Timer (BLE stays live)",
+                "300s — Auto-Stop Timer (BLE stays live)"
         };
-        new AlertDialog.Builder(requireContext()).setTitle("BT Scan Mode & Timer")
+        new AlertDialog.Builder(requireContext()).setTitle("BT Scan Mode & Auto-Stop Timer")
                 .setItems(labels, (d, which) -> ble.sendControl("fh bt_timer " + options[which])).show();
     }
 

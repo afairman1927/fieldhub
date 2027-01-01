@@ -44,7 +44,7 @@ extern LinkedList<IPAddress>* ipList;
 extern LinkedList<ProbeReqSsid>* probe_req_ssids;
 
 static constexpr int FH_MACRO_SLOTS = 6;
-static const char* FH_FW_VERSION = "v2.0.1";
+static const char* FH_FW_VERSION = "v3.0.0";
 
 CliIO cliIO;
 
@@ -200,43 +200,44 @@ static void startBleServer() {
   cliIO.suspended = false;
 }
 
-// ---------- BT Scan Pause / Zero-OOM Temporary SoftAP Wi-Fi Bridge / Resume Hooks ----------
+// ---------- Concurrent BLE Scan Timer (zero disconnect, keeps Android GATT server alive) ----------
+void fieldhubStartBtScanTimer(const char* reason) {
+  uint32_t effDur = (fhPendingBtDurSec >= 0) ? (uint32_t)fhPendingBtDurSec : fhBtDefaultTimerSec;
+  fhPendingBtDurSec = -1;
+
+  if (effDur > 0) {
+    fhBtAutoStopAt = millis() + effDur * 1000UL;
+    cliIO.println("[FIELDHUB] Live BLE scan (" + String(reason ? reason : "bt") +
+                  ") — auto-stop in " + String(effDur) + "s (BLE link stays connected)");
+    fhCarouselShowToast("BLE Scan " + String(effDur) + "s", 1600);
+    fhNote = "BLE " + String(effDur) + "s live";
+  } else {
+    fhBtAutoStopAt = 0;
+    cliIO.println("[FIELDHUB] Live BLE scan (" + String(reason ? reason : "bt") +
+                  ") — untimed until STOP (BLE link stays connected)");
+    fhCarouselShowToast("BLE Scan Live", 1600);
+    fhNote = "BLE scan live";
+  }
+}
+
+// ---------- Exclusive BLE Suspend (only for advertising/central ops like FindMy chime) ----------
 void fieldhubBleSuspendForBt(const char* reason) {
   if (!fhBleInitialized || fhBleSuspended) return;
 
   uint32_t effDur = (fhPendingBtDurSec >= 0) ? (uint32_t)fhPendingBtDurSec : fhBtDefaultTimerSec;
   fhPendingBtDurSec = -1;
 
-  // Default (0 = untimed) or >60s -> seamless SoftAP Wi-Fi bridge; <=60s explicit -> countdown
-  bool useWifiBridge = (effDur == 0 || effDur > 60);
+  // Bounded countdown (15..60s, default 30s) so phone BLE always auto-resumes without SoftAP DRAM overhead
+  uint32_t cdSec = (effDur > 0 && effDur <= 60) ? effDur : 30;
+  cliIO.println("[FIELDHUB] Pausing phone BLE for exclusive " + String(reason ? reason : "BT op") +
+                " (" + String(cdSec) + "s; or hold PRG 5s)");
+  String ev = String("@FH:EVENT:{\"type\":\"bt_pause\",\"mode\":\"countdown\",\"reason\":") +
+              jsonStr(reason ? String(reason) : String("bt")) +
+              ",\"timeout\":" + String(cdSec) + "}";
+  cliIO.sendCtrlLine(ev);
+  fhCarouselShowToast("BT Op " + String(cdSec) + "s", 1800);
 
-  String apSsid, apPass, apIp;
-  if (useWifiBridge) {
-    // Phase 1: Prepare SSID/pass WITHOUT allocating Wi-Fi RAM while BLE GATT server is still alive!
-    fhWifiBridgePrepare(apSsid, apPass, apIp);
-    cliIO.println("[FIELDHUB] Switching to SoftAP Wi-Fi bridge " + apSsid + " (" + apIp + ":" + String(FH_WIFI_BRIDGE_PORT) + ")");
-    String ev = "@FH:EVENT:{\"type\":\"wifi_bridge\",\"ssid\":" + jsonStr(apSsid) +
-                ",\"pass\":" + jsonStr(apPass) +
-                ",\"ip\":" + jsonStr(apIp) +
-                ",\"port\":" + String(FH_WIFI_BRIDGE_PORT) +
-                ",\"reason\":" + jsonStr(reason ? String(reason) : String("bt")) +
-                ",\"timeout\":" + String(effDur) + "}";
-    cliIO.sendCtrlLine(ev);
-    fhCarouselShowToast("WiFi BT: " + apSsid.substring(9), 2200);
-  } else {
-    uint32_t cdSec = (effDur > 0 && effDur <= 60) ? effDur : 60;
-    effDur = cdSec;
-    cliIO.println("[FIELDHUB] Pausing phone BLE for " + String(reason ? reason : "BT scan") +
-                  " (countdown " + String(cdSec) + "s; or hold PRG 5s)");
-    String ev = String("@FH:EVENT:{\"type\":\"bt_pause\",\"mode\":\"countdown\",\"reason\":") +
-                jsonStr(reason ? String(reason) : String("bt")) +
-                ",\"timeout\":" + String(cdSec) + "}";
-    cliIO.sendCtrlLine(ev);
-    fhCarouselShowToast("BT " + String(cdSec) + "s Countdown", 1800);
-  }
-
-  // Reliably drain the CTRL event over BLE before tearing down NimBLE GATT server
-  uint32_t flushDeadline = millis() + 650;
+  uint32_t flushDeadline = millis() + 500;
   while (cliIO.linked && cliIO.pendingCtrlBytes() > 0 && (int32_t)(flushDeadline - millis()) > 0) {
     cliIO.flush();
     delay(15);
@@ -255,24 +256,27 @@ void fieldhubBleSuspendForBt(const char* reason) {
   cliIO.ctrlChar = nullptr;
   cliIO.dataChar = nullptr;
 
-  // Phase 2: Free ~45 KB BLE GATT DRAM FIRST so SoftAP starts cleanly with zero OOM reset!
+  // Explicitly disconnect any connected BLE peer BEFORE NimBLEDevice::deinit to avoid ESP-IDF 4.4 host panic
+  NimBLEServer* srv = NimBLEDevice::getServer();
+  if (srv && srv->getConnectedCount() > 0) {
+    std::vector<uint16_t> peers = srv->getPeerDevices();
+    for (uint16_t connId : peers) {
+      srv->disconnect(connId);
+    }
+    uint32_t discWait = millis() + 250;
+    while (srv->getConnectedCount() > 0 && (int32_t)(discWait - millis()) > 0) {
+      delay(15);
+    }
+  }
+  NimBLEDevice::stopAdvertising();
+  delay(30);
+
   NimBLEDevice::deinit(true);
   delay(80);
 
   fhWifiAuthed = false;
-  if (useWifiBridge) {
-    if (!fhWifiBridgeStartPrepared()) {
-      useWifiBridge = false;
-      if (effDur == 0) effDur = 60;
-    }
-  }
-
-  if (effDur > 0) {
-    fhBtAutoStopAt = millis() + effDur * 1000UL;
-  } else {
-    fhBtAutoStopAt = 0;
-  }
-  fhNote = useWifiBridge ? "WiFi BT Bridge" : "BT countdown";
+  fhBtAutoStopAt = millis() + cdSec * 1000UL;
+  fhNote = "BT op " + String(cdSec) + "s";
 }
 
 void fieldhubBleResumeAfterBt() {
@@ -928,7 +932,7 @@ static void handleControlCommand(const String& raw) {
     }
     fhBtDefaultTimerSec = (uint32_t)sec;
     fhPrefs.putUInt("bt_timer", fhBtDefaultTimerSec);
-    fhCarouselShowToast(fhBtDefaultTimerSec == 0 ? String("BT: WiFi Bridge") : ("BT Timer " + String(fhBtDefaultTimerSec) + "s"));
+    fhCarouselShowToast(fhBtDefaultTimerSec == 0 ? String("BT: Live Untimed") : ("BT Timer " + String(fhBtDefaultTimerSec) + "s"));
     cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"bt_timer\",\"sec\":" + String(fhBtDefaultTimerSec) + "}");
     emitStatusJson();
   } else if (verb == "wifi_join") {

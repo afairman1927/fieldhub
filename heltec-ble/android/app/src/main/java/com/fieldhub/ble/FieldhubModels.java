@@ -28,7 +28,7 @@ public final class FieldhubModels {
 
     public static final class DeviceStatus {
         public String hw = "Heltec V4.3";
-        public String fw = "v2.0.1";
+        public String fw = "v3.0.0";
         public String ver = "";
         public int scanMode = 0;
         public String scan = "";

@@ -15,7 +15,7 @@ public final class FieldProfilesManager {
         String[] labels = {
                 "Wardrive — Phone GPS + WiGLE CSV + Beacon Sniff",
                 "Home IoT Audit — Scan AP+STA + Refresh OUI & Protected List",
-                "Flock & Tracker Sweep — Continuous BT via Wi-Fi SoftAP Bridge",
+                "Flock & Tracker Sweep — Live Dual-Radio BLE+Wi-Fi Scan (No Disconnect)",
                 "Auth Handshake Watch — Passive sniffpmkid (4/4 OLED Alert)",
                 "Stealth LoRa Sentry — Blank OLED + Enable 915 MHz Sentry + Scan",
                 "CAN Bus Bench (500k) — Listen-Only Passive Monitor on Pin 4 / Pin 6"
@@ -43,8 +43,8 @@ public final class FieldProfilesManager {
                 break;
             case 2:
                 ble.sendControl("fh bt_timer 0");
-                ble.sendCliCommand("sniffbt -t flock --dur 0", true);
-                Toast.makeText(ctx, "Profile: Continuous BT Sweep (SoftAP Wi-Fi bridge)", Toast.LENGTH_LONG).show();
+                ble.sendCliCommand("sniffbt -t flock", true);
+                Toast.makeText(ctx, "Profile: Live Flock BLE+Wi-Fi Sweep active", Toast.LENGTH_LONG).show();
                 break;
             case 3:
                 ble.sendControl("fh stealth 0");

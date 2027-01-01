@@ -16,7 +16,9 @@
 void fieldhubUiBegin();
 void fieldhubUiService();
 
-// Called by WiFiScan before/after Marauder BT operations that own NimBLE.
+// Called by WiFiScan for concurrent BLE scanning (keeps phone BLE link alive)
+// or exclusive BLE advertising/central ops that must temporarily suspend the GATT server.
+void fieldhubStartBtScanTimer(const char* reason);
 void fieldhubBleSuspendForBt(const char* reason);
 void fieldhubBleResumeAfterBt();
 bool fieldhubIsBleSuspended();

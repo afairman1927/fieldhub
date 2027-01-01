@@ -39,10 +39,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * FIELDHUB v2.0.1 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
+ * FIELDHUB v3.0.0 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
  * Hosts persistent status + STOP bar, 4-digit OLED Pairing PIN unlock dialog,
  * Live Heltec OLED Mirror Strip (right-to-left slide animation + remote PRG controls),
- * BLE <-> SoftAP Wi-Fi BT bridge state, haptic 4/4 Auth & Watchlist alerts, and 5 tabs.
+ * zero-disconnect concurrent NimBLE scanning, haptic 4/4 Auth & Watchlist alerts, and 5 tabs.
  */
 public class MainActivity extends AppCompatActivity implements FieldhubBleManager.Listener {
 

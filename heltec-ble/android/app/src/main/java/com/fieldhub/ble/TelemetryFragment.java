@@ -293,9 +293,9 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
         hw.append("CAN Bus: ").append(s.canActive
                 ? (s.canKbps + "k · " + s.counts.canIds + " IDs · " + s.counts.canFps + " fps (Pin 4/6)")
                 : "Idle (Header J3: CANH->Pin 4, CANL->Pin 6)").append('\n');
-        hw.append("BT Mode: ").append(s.btTimer > 0 && s.btTimer <= 60
-                ? (s.btTimer + "s countdown")
-                : ("SoftAP Wi-Fi Bridge (" + (s.btTimer == 0 ? "untimed" : (s.btTimer + "s")) + ")")).append('\n');
+        hw.append("BT Mode: ").append(s.btTimer == 0
+                ? "Live Concurrent BLE (untimed until STOP)"
+                : ("Live Concurrent BLE (auto-stop " + s.btTimer + "s)")).append('\n');
         if (s.batPct >= 0) {
             hw.append(String.format(Locale.US, "Battery: %d%% (%d mV) · Safe Flush <15%%/3.45V\n", s.batPct, s.batMv));
         } else {

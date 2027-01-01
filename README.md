@@ -2,9 +2,9 @@
   <img src="assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (`FHM v2.0.1`)
+# FIELDHUB Marauder (`FHM v3.0.0`)
 
-A **single-board, headless ESP32 Marauder field operations, RF diagnostics, CAN Bus listener, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), protected by a **random 4-digit OLED Pairing PIN on every boot** and paired **over BLE** (with automatic **Temporary SoftAP Wi-Fi Bridge failover** for untimed/`> 60 s` Bluetooth scans) to its companion Android application with **full bidirectional OLED <-> Android UI synchronization**.
+A **single-board, headless ESP32 Marauder field operations, RF diagnostics, CAN Bus listener, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), protected by a **random 4-digit OLED Pairing PIN on every boot** and paired **continuously over BLE** (using **ESP32-S3 Concurrent NimBLE Peripheral + Observer** so Bluetooth scans stream live with **zero BLE disconnects** and **zero SoftAP switches**) to its companion Android application with **full bidirectional OLED <-> Android UI synchronization**.
 
 No second board, no inter-board UART wiring, and no external GPS module required. Power on the Heltec, open the app on your Android phone, enter the 4-digit PIN displayed on the Heltec OLED, and you are securely linked.
 
@@ -16,17 +16,17 @@ No second board, no inter-board UART wiring, and no external GPS module required
 
 ---
 
-## What's New in `v2.0.1`
+## What's New in `v3.0.0`
 
+- **True Concurrent NimBLE Scanning (Zero BLE Disconnect, Zero SoftAP Overhead, Dual-Radio Flock & RemoteID)**:
+  - Uses ESP32-S3's concurrent NimBLE **Peripheral (Android GATT Server) + Observer (`NimBLEScan`)** roles simultaneously so every Bluetooth scanner (`sniffbt`, `sniffbt -t flock`, `airtag`, `flipper`, `meta`, `ibeacon`, `sniffskim`, `remoteid scan`, `foxhunt -b`, `recon ble`, `mactrack`) streams live directly over the authenticated Android BLE connection — **no disconnect, no Wi-Fi SoftAP popup, ~70 KB DRAM saved, and zero board reboots**.
+  - Runs untimed until `STOP` by default (`fh bt_timer 0`), while still honoring optional `--dur <sec>` auto-stop timers (e.g., macros) while staying connected live over BLE.
+  - Because Wi-Fi stays free, **`sniffbt -t flock`** and **`remoteid scan`** run **both BLE + Wi-Fi promiscuous scanning simultaneously** (using lightweight `WIFI_MODE_NULL` promiscuous sniffing on Heltec to save another ~40 KB DRAM, with fixed headless `[FLOCK WIFI]` console reporting and combined `Flk:` counter).
 - **Random 4-Digit OLED Pairing Authentication Code on Boot (Anti-Hijack Lock)**:
-  - Generates a fresh hardware-TRNG 4-digit PIN (`0000`–`9999`) + boot session ID on every reboot and sits idle on a framed **`PAIRING LOCK`** OLED screen until the Android app passes `fh auth <PIN>` (blocking unauthorized wireless commands and PRG menu navigation, with 4-try brute-force lockout for 10 s).
-  - Seamlessly carries the authenticated session PIN across BLE <-> SoftAP Wi-Fi Bridge switches within the same boot without re-prompting; wired USB-C CDC remains locally accessible for diagnostics.
-- **Zero-Drop BLE & Wi-Fi JSON Framing + Persistent Saved `.json` Scan Snapshots**:
-  - Upgraded firmware control framing to an atomic `16 KB` ring buffer with NimBLE `notify()` return-value retry flow control, contiguous TCP streaming, and staggered post-unlock Android sync (eliminating mid-JSON truncation errors).
+  - Generates a fresh hardware-TRNG 4-digit PIN (`0000`–`9999`) + boot session ID on every reboot and sits idle on a framed **`PAIRING LOCK`** OLED screen until the Android app passes `fh auth <PIN>` (blocking unauthorized wireless commands and PRG menu navigation, with 4-try brute-force lockout for 10 s; wired USB-C CDC remains locally accessible for diagnostics).
+- **Zero-Drop BLE JSON Framing + Persistent Saved `.json` Scan Snapshots**:
+  - Atomic `16 KB` `ctrlBuf` with NimBLE `notify()` return-value retry flow control and staggered post-unlock Android sync (eliminating mid-JSON truncation errors).
   - Every post-scan `@FH:SCAN_RESULTS:` Last-10 snapshot automatically saves as a pretty-printed `scan_results_YYYYMMDD_HHmmss.json` file on the phone + `Downloads/FIELDHUB/`, with a one-tap **`Inspect`** button in **Captures** to reopen and page targets 5 at a time anytime.
-- **Seamless Untimed Bluetooth -> Zero-Reset Temporary SoftAP Wi-Fi Bridge**:
-  - Bluetooth scans now default to **untimed (`fh bt_timer 0`)** — seamlessly transitioning to the temporary WPA2 SoftAP (`FIELDHUB-BT-XXXX`, `192.168.4.1:7337`) without resetting the board unless you explicitly specify a timer (`--dur <1..60>` or `fh bt_timer <1..60>`).
-  - Fixed DRAM OOM reboots during BT/Wi-Fi handoff by freeing NimBLE GATT RAM (`NimBLEDevice::deinit(true)`) *before* initializing SoftAP, eliminating Wi-Fi promiscuous collisions during `Flock`/`RemoteID`, and adding startup wait + retry in Android `WifiBridgeTransport`.
 - **Reticulum / LoRa Boot Visibility & OOM Resilience**:
   - Prints explicit `[RNS]` SX1262 hardware init and 32-hex node hash milestones on USB-C Serial (`115200`), trims `netTask` stack overhead, and guards `Reticulum::loop()` against immediate restarts on a single transient allocation spike.
 - **Custom 5-Phase OLED Boot Animation (`2FA` -> `Automation` -> `AUTOMATION`), 3 s Auto-Return Status Screen & `4/4` Auth Alert**:
@@ -57,7 +57,7 @@ Download the latest release assets from **[GitHub Releases](https://github.com/a
    esptool --chip esp32s3 --baud 921600 write_flash 0x0 FIELDHUB_Heltec_merged_0x0.bin
    ```
    *(Or flash directly from Chrome/Edge using [esptool-js](https://espressif.github.io/esptool-js/) at address `0x0`.)*
-2. **Install the Android Companion App**: Install `FIELDHUB-v2.0.1-android.apk` on Android 12+ (API 31+) and grant **Nearby Devices** and **Fine Location** permissions.
+2. **Install the Android Companion App**: Install `FIELDHUB-v3.0.0-android.apk` on Android 12+ (API 31+) and grant **Nearby Devices** and **Fine Location** permissions.
 3. **Power On & Pair with 4-Digit OLED PIN**: Watch the `2FA -> AUTOMATION` OLED boot animation finish into the **`PAIRING LOCK`** screen showing a random 4-digit PIN, open the **FIELDHUB** app, enter the 4-digit code when prompted, and confirm **`BLE OK`** turns green with the **Live OLED Mirror Strip** synced in real time.
 4. **Enable LoRa (Optional)**: Attach a **915 MHz LoRa antenna first**, then open **LoRa RNS** to enable the radio and save/reboot.
 
@@ -69,15 +69,15 @@ Download the latest release assets from **[GitHub Releases](https://github.com/a
   <img src="assets/banner-android-app.jpg" alt="FIELDHUB Marauder Android Application Banner" width="100%" />
 </p>
 
-Built as a native Android Studio Gradle project (`heltec-ble/android/`, `minSdk 31`, `targetSdk 35`, Java 17) with a persistent connection/PIN/countdown + **`STOP`** bar, **Live Heltec OLED Mirror Strip** (`<` / `OK` / `>` / `↩` controls), and **5 tabs**:
+Built as a native Android Studio Gradle project (`heltec-ble/android/`, `minSdk 31`, `targetSdk 35`, Java 17) with a persistent connection/PIN + **`STOP`** bar, **Live Heltec OLED Mirror Strip** (`<` / `OK` / `>` / `↩` controls), and **5 tabs**:
 
 | Tab | What It Does |
 |---|---|
-| **Console** | Animated right-to-left icon+word Category Carousel (**`WarDriver`**, **`WiFi`**, **`Bluetooth`**, **`Portals`**, **`MACs`**, **`Macros`**, **`CAN Bus`**), `Results (N)` last-10 paged target picker, searchable CLI **`Help`** browser, **Field Profiles**, 2.4 GHz 13-channel congestion chart, Haptic Geiger Foxhunt bar, untimed SoftAP Wi-Fi Bridge / timed `≤ 60 s` BT launcher, CAN Bus wiring card + bitrate/OBD-II controls, target-filtered monospace console, and raw CLI input |
+| **Console** | Animated right-to-left icon+word Category Carousel (**`WarDriver`**, **`WiFi`**, **`Bluetooth`**, **`Portals`**, **`MACs`**, **`Macros`**, **`CAN Bus`**), `Results (N)` last-10 paged target picker, searchable CLI **`Help`** browser, **Field Profiles**, 2.4 GHz 13-channel congestion chart, Haptic Geiger Foxhunt bar, live zero-disconnect concurrent BT/Flock/RemoteID scanner launcher, CAN Bus wiring card + bitrate/OBD-II controls, target-filtered monospace console, and raw CLI input |
 | **Map** | Interactive **Wardrive Map Overlay** — load any recorded CSV or drop/pick external phone CSVs, OUI category filter chips (`All`, `IoT`, `UAS`, `Camera`, `Router`, `Other`), online OpenStreetMap/Leaflet with automatic zero-network **Offline Canvas Radar** fallback, live Phone GPS marker, and one-tap **Export KML / GPX** |
 | **LoRa RNS** | 915 MHz Reticulum node status & copyable 32-hex hash, Announce (mirrored to OLED), tap-to-select peers, encrypted messaging with receipts, **Off-Grid LoRa Sentry** toggle & peer hash, **Watchlist** manager, and SX1262 + KCT8103L radio configuration |
 | **Captures** | Phone-local file manager for WiGLE 1.4 `.csv`, saved post-scan **`.json`** snapshots (one-tap **Inspect** 5/page viewer), `.log`, `.pcap`, `.kml`/`.gpx`, `.zip`, and CAN logs (with one-tap **Map** plot on CSVs, **Share Session ZIP**, View, Share, and Delete) plus Heltec temporary buffer status |
-| **System / GPS** | Live **Phone GPS** lock/satellites/coordinates/speed, Copy Coords, Open in Maps, **Stealth OLED** toggle, **Field Profiles**, live scanner/CAN/BT Bridge/Sentry/Low-Battery watchdog status, Heltec telemetry (battery %, mV, heap, PSRAM, uptime), and optional Wi-Fi STA join/off |
+| **System / GPS** | Live **Phone GPS** lock/satellites/coordinates/speed, Copy Coords, Open in Maps, **Stealth OLED** toggle, **Field Profiles**, live scanner/CAN/BT/Sentry/Low-Battery watchdog status, Heltec telemetry (battery %, mV, heap, PSRAM, uptime), and optional Wi-Fi STA join/off |
 
 ---
 
@@ -136,7 +136,7 @@ Send `@status` (or `status?`) over Reticulum from a remote node and FIELDHUB aut
 | Path | Description |
 |---|---|
 | [`heltec-ble/MARAUDER_MANUAL.md`](heltec-ble/MARAUDER_MANUAL.md) | **Complete CLI & Tool Reference Manual** — every Marauder command, flag, setting key, `fh` control command, CAN Bus pinout/syntax, and Sentry/Watchlist reference |
-| [`heltec-ble/README.md`](heltec-ble/README.md) | Detailed firmware architecture, 16 MB partition map, BLE GATT + SoftAP Wi-Fi bridge protocol, and build instructions |
+| [`heltec-ble/README.md`](heltec-ble/README.md) | Detailed firmware architecture, 16 MB partition map, concurrent NimBLE GATT protocol, and build instructions |
 | `heltec-ble/esp32_marauder_heltec/` | Standalone Heltec V4.3 R2 ESP32-S3 firmware sketch & bundled libraries |
 | `heltec-ble/android/` | Android Studio Gradle project (`com.fieldhub.ble`) |
 | `heltec-ble/build_firmware.ps1` / `.sh` | One-command Windows & Linux/macOS firmware compile + `0x0` merge scripts |

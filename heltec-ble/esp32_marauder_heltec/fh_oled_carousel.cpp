@@ -410,16 +410,16 @@ static FhCard buildSubCard(int cat, int idx) {
 
   if (cat == CAT_BLUETOOTH) {
     uint32_t t = fieldhubBtTimerSec();
-    String dur = (t > 0 && t <= 60) ? (String(t) + "s countdown") : "WiFi Bridge link";
+    String dur = (t > 0) ? ("Live BLE (" + String(t) + "s)") : "Live BLE (Untimed)";
     switch (idx) {
       case 0: c.icon = ICON_BLUETOOTH; c.iconId = "bluetooth"; c.label = "Sniff BT";     c.subLine = dur; break;
-      case 1: c.icon = ICON_RADAR;     c.iconId = "radar";     c.label = "Flock Sniff";  c.subLine = "Camera/sensor scan"; break;
+      case 1: c.icon = ICON_RADAR;     c.iconId = "radar";     c.label = "Flock Sniff";  c.subLine = "BLE+WiFi Flock scan"; break;
       case 2: c.icon = ICON_RADAR;     c.iconId = "radar";     c.label = "AirTag Sniff"; c.subLine = "Tracker beacon scan"; break;
       case 3: c.icon = ICON_BLUETOOTH; c.iconId = "bluetooth"; c.label = "Flipper Sniff";c.subLine = "BLE device scan"; break;
       case 4: c.icon = ICON_SHIELD;    c.iconId = "shield";    c.label = "Skimmer Sniff";c.subLine = "Card skimmer check"; break;
-      case 5: c.icon = ICON_RADAR;     c.iconId = "radar";     c.label = "RemoteID UAS"; c.subLine = "FAA broadcast rx"; break;
+      case 5: c.icon = ICON_RADAR;     c.iconId = "radar";     c.label = "RemoteID UAS"; c.subLine = "BLE+WiFi FAA rx"; break;
       case 6: c.icon = ICON_MACRO;     c.iconId = "macro";     c.label = "M:BT Sweep";   c.subLine = "Macro slot 4"; break;
-      case 7: c.icon = ICON_STOP;      c.iconId = "stop";      c.label = "Stop BT";      c.subLine = "Resume phone BLE"; break;
+      case 7: c.icon = ICON_STOP;      c.iconId = "stop";      c.label = "Stop BT";      c.subLine = "Stop BLE scanner"; break;
       default: c.icon = ICON_BACK;     c.iconId = "back";      c.label = "< Back";       c.subLine = "Return to menu"; break;
     }
     return c;
@@ -1264,28 +1264,29 @@ static void drawLiveStatusScreen(uint32_t now) {
     fhOled.drawStr(0, 44, l3.substring(0, 21).c_str());
     fhOled.drawStr(0, 54, l4.substring(0, 21).c_str());
   }
-  // Case 3: Active Bluetooth scan (Countdown <=60s OR SoftAP Wi-Fi Bridge >60s/untimed)
+  // Case 3: Active Bluetooth scan (Concurrent Live BLE or exclusive BT op)
   else if (fieldhubIsBleSuspended() || mode == BT_SCAN_ALL || mode == BT_SCAN_FLOCK ||
-           mode == BT_SCAN_AIRTAG || mode == BT_SCAN_FLIPPER || mode == BT_SCAN_SKIMMERS ||
-           mode == REMOTE_ID_SCAN_ALL || mode == REMOTE_ID_SCAN_TARGET) {
+           mode == BT_SCAN_AIRTAG || mode == BT_SCAN_AIRTAG_MON || mode == BT_SCAN_FLIPPER ||
+           mode == BT_SCAN_SKIMMERS || mode == BT_SCAN_IBEACON || mode == BT_SCAN_RAYBAN ||
+           mode == BT_SCAN_ANALYZER || mode == REMOTE_ID_SCAN_ALL || mode == REMOTE_ID_SCAN_TARGET) {
     String lbl = fieldhubActiveScanLabel();
     if (!lbl.length()) lbl = "BT Scan";
     fhOled.drawStr(0, 22, ("Scan: " + lbl).substring(0, 21).c_str());
     String l2 = "BT:" + String(bleCnt) + " Flk:" + String(wifi_scan_obj.flock_devices) +
                 " Tag:" + String(atCnt);
     fhOled.drawStr(0, 33, l2.substring(0, 21).c_str());
-    if (fhWifiBridgeActive()) {
-      String l3 = "AP:" + fhWifiBridgeSsid();
-      String l4 = fhWifiBridgeClientConnected() ? "App WiFi Link: OK" : "Wait App -> 192.168.4.1";
-      fhOled.drawStr(0, 44, l3.substring(0, 21).c_str());
-      fhOled.drawStr(0, 54, l4.substring(0, 21).c_str());
+    uint32_t rem = fieldhubBtRemainingSec();
+    String l3;
+    if (fieldhubIsBleSuspended()) {
+      l3 = rem > 0 ? ("BLE back in: " + String(rem) + "s") : "BT op active (Hold 5s)";
+    } else if (rem > 0) {
+      l3 = "Live BLE (" + String(rem) + "s left)";
     } else {
-      uint32_t rem = fieldhubBtRemainingSec();
-      String l3 = rem > 0 ? ("BLE back in: " + String(rem) + "s") : "BLE paused (Hold 5s)";
-      String l4 = "UAS:" + String((unsigned)wifi_scan_obj.remoteIdCount()) + " Pkts:" + String(wifi_scan_obj.bt_frames);
-      fhOled.drawStr(0, 44, l3.substring(0, 21).c_str());
-      fhOled.drawStr(0, 54, l4.substring(0, 21).c_str());
+      l3 = cliIO.linked ? "Live BLE Link: OK" : "Live BLE (Untimed)";
     }
+    String l4 = "UAS:" + String((unsigned)wifi_scan_obj.remoteIdCount()) + " Pkts:" + String(wifi_scan_obj.bt_frames);
+    fhOled.drawStr(0, 44, l3.substring(0, 21).c_str());
+    fhOled.drawStr(0, 54, l4.substring(0, 21).c_str());
   }
   // Case 4: Auth / EAPOL capture
   else if (mode == WIFI_SCAN_EAPOL || mode == WIFI_SCAN_ACTIVE_EAPOL || mode == WIFI_SCAN_ACTIVE_LIST_EAPOL) {

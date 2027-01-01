@@ -165,7 +165,7 @@ public final class ExportHelper {
         File out = new File(outDir, clean + "_" + ts + ".gpx");
         try (OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(out), StandardCharsets.UTF_8)) {
             w.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-            w.write("<gpx version=\"1.1\" creator=\"FIELDHUB v2.0.0\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n");
+            w.write("<gpx version=\"1.1\" creator=\"FIELDHUB v3.0.0\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n");
             w.write("<metadata><name>FIELDHUB " + xmlEsc(clean) + "</name></metadata>\n");
             for (MapPoint p : points) {
                 String label = (p.ssid == null || p.ssid.isEmpty()) ? p.mac : p.ssid;

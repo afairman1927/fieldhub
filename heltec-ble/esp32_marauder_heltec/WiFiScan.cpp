@@ -1324,6 +1324,7 @@ String screenIdentifier(const String& value) {
 
             // Final decision on marking as Flock Penguin battery
             if ((wifi_scan_obj.isFlockCamera(payLoad, len, name, &serial)) || (wifi_scan_obj.checkFlockOUI(mac_char))) {
+              wifi_scan_obj.flock_devices++;
               mac.toUpperCase();
 
               Serial.print((String)rssi + " " + mac + "\n Name: " + name + "\n Serial: ");
@@ -2906,23 +2907,38 @@ bool WiFiScan::shutdownBLE() {
     this->bt_cb_busy = false;
     this->bt_pending_clear = false;
     if (this->ble_initialized) {
-      if (pAdvertising) pAdvertising->stop();
-      if (pBLEScan) pBLEScan->stop();
-
-      if (pBLEScan) pBLEScan->clearResults();
-
-      delay(100);
-
-
-      NimBLEDevice::deinit();
-
-      this->_analyzer_value = 0;
-      this->bt_frames = 0;
-    
-      this->ble_initialized = false;
-
       #ifdef MARAUDER_HELTEC_BLE
-        if (!operationInProgress) fieldhubBleResumeAfterBt();
+        if (pBLEScan) {
+          pBLEScan->stop();
+          pBLEScan->clearResults();
+        }
+        this->ble_scanning = false;
+        this->_analyzer_value = 0;
+        this->bt_frames = 0;
+        this->ble_initialized = false;
+
+        // Only deinit/restart NimBLE if an exclusive op (e.g. FindMy chime) actually suspended the GATT server.
+        // For all concurrent BLE scans, keep NimBLEDevice + Android GATT link 100% alive!
+        if (fieldhubIsBleSuspended()) {
+          if (pAdvertising) pAdvertising->stop();
+          delay(60);
+          NimBLEDevice::deinit();
+          if (!operationInProgress) fieldhubBleResumeAfterBt();
+        }
+      #else
+        if (pAdvertising) pAdvertising->stop();
+        if (pBLEScan) pBLEScan->stop();
+
+        if (pBLEScan) pBLEScan->clearResults();
+
+        delay(100);
+
+        NimBLEDevice::deinit();
+
+        this->_analyzer_value = 0;
+        this->bt_frames = 0;
+
+        this->ble_initialized = false;
       #endif
     }
     else {
@@ -5722,9 +5738,11 @@ void WiFiScan::executeFindMyLive(uint32_t current_time) {
 
 void WiFiScan::initializeFindMyScan() {
   #ifdef MARAUDER_HELTEC_BLE
-    fieldhubBleSuspendForBt("findmy-scan");
+    fieldhubStartBtScanTimer("findmy");
+    if (!NimBLEDevice::isInitialized()) NimBLEDevice::init("");
+  #else
+    NimBLEDevice::init("");
   #endif
-  NimBLEDevice::init("");
   pBLEScan = NimBLEDevice::getScan();
 
   #ifndef HAS_NIMBLE_2
@@ -5734,11 +5752,20 @@ void WiFiScan::initializeFindMyScan() {
   #endif
 
   pBLEScan->setActiveScan(true); //active scan uses more power, but get results faster
-  pBLEScan->setInterval(50);
-  pBLEScan->setWindow(30);  // less or equal setInterval value
+  #ifdef MARAUDER_HELTEC_BLE
+    pBLEScan->setInterval(80);
+    pBLEScan->setWindow(35);
+  #else
+    pBLEScan->setInterval(50);
+    pBLEScan->setWindow(30);  // less or equal setInterval value
+  #endif
   pBLEScan->setMaxResults(0);
   pBLEScan->setDuplicateFilter(false);
-  pBLEScan->start(0, scanCompleteCB, false);
+  #ifdef HAS_NIMBLE_2
+    pBLEScan->start(0, false, false);
+  #else
+    pBLEScan->start(0, scanCompleteCB, false);
+  #endif
   this->setLEDMode(MODE_SNIFF);
   this->ble_initialized = true;
   Serial.println("Initialized NimBLEDevice scan");
@@ -6756,12 +6783,17 @@ void WiFiScan::RunProbeScan(uint8_t scan_mode, uint16_t color) {
     esp_wifi_set_country(&country);
     esp_event_loop_create_default();
   #endif
-  if (scan_mode != BT_SCAN_FLOCK)
+  #ifdef MARAUDER_HELTEC_BLE
+    // Lightweight promiscuous mode (saves ~40 KB DRAM vs WIFI_MODE_AP while capturing all Flock Wi-Fi probes)
     this->setWiFiMode(WIFI_MODE_NULL, beaconSnifferCallback);
-  else {
-    this->throwThatShitInACircle();
-    this->setWiFiMode(WIFI_MODE_AP, beaconSnifferCallback);
-  }
+  #else
+    if (scan_mode != BT_SCAN_FLOCK)
+      this->setWiFiMode(WIFI_MODE_NULL, beaconSnifferCallback);
+    else {
+      this->throwThatShitInACircle();
+      this->setWiFiMode(WIFI_MODE_AP, beaconSnifferCallback);
+    }
+  #endif
   this->changeChannel(this->set_channel);
   this->wifi_initialized = true;
   initTime = millis();
@@ -6856,23 +6888,37 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
     #endif
 
     #ifdef MARAUDER_HELTEC_BLE
-      fieldhubBleSuspendForBt("bt-scan");
+      fieldhubStartBtScanTimer("bt-scan");
+      if (!NimBLEDevice::isInitialized()) {
+        if ((scan_mode == BT_SCAN_FLOCK) ||
+            (scan_mode == WIFI_SCAN_WAR_DRIVE) ||
+            (scan_mode == WIFI_SCAN_DETECT_FOLLOW) ||
+            (scan_mode == BT_SCAN_SIMPLE) ||
+            (scan_mode == BT_SCAN_SIMPLE_TWO) ||
+            (scan_mode == BT_SCAN_ANALYZER) ||
+            (scan_mode == BT_SCAN_RAYBAN))
+          NimBLEDevice::setScanDuplicateCacheSize(0);
+        else {
+          NimBLEDevice::setScanFilterMode(CONFIG_BTDM_SCAN_DUPL_TYPE_DEVICE);
+          NimBLEDevice::setScanDuplicateCacheSize(NIMBLE_DUPLICATE_CACHE_SIZE);
+        }
+        NimBLEDevice::init("");
+      }
+    #else
+      if ((scan_mode == BT_SCAN_FLOCK) ||
+          (scan_mode == WIFI_SCAN_WAR_DRIVE) ||
+          (scan_mode == WIFI_SCAN_DETECT_FOLLOW) ||
+          (scan_mode == BT_SCAN_SIMPLE) ||
+          (scan_mode == BT_SCAN_SIMPLE_TWO) ||
+          (scan_mode == BT_SCAN_ANALYZER) ||
+          (scan_mode == BT_SCAN_RAYBAN))
+        NimBLEDevice::setScanDuplicateCacheSize(0);
+      else {
+        NimBLEDevice::setScanFilterMode(CONFIG_BTDM_SCAN_DUPL_TYPE_DEVICE);
+        NimBLEDevice::setScanDuplicateCacheSize(NIMBLE_DUPLICATE_CACHE_SIZE);
+      }
+      NimBLEDevice::init("");
     #endif
-    if ((scan_mode == BT_SCAN_FLOCK) ||
-        (scan_mode == WIFI_SCAN_WAR_DRIVE) ||
-        (scan_mode == WIFI_SCAN_DETECT_FOLLOW) ||
-        (scan_mode == BT_SCAN_SIMPLE) ||
-        (scan_mode == BT_SCAN_SIMPLE_TWO) ||
-        (scan_mode == BT_SCAN_ANALYZER) ||
-        (scan_mode == BT_SCAN_RAYBAN))
-      NimBLEDevice::setScanDuplicateCacheSize(0);
-    else {
-      NimBLEDevice::setScanFilterMode(CONFIG_BTDM_SCAN_DUPL_TYPE_DEVICE);
-      NimBLEDevice::setScanDuplicateCacheSize(NIMBLE_DUPLICATE_CACHE_SIZE);
-    }
-
-
-    NimBLEDevice::init("");
     pBLEScan = NimBLEDevice::getScan(); //create new scan
     if ((scan_mode == BT_SCAN_ALL) ||
         (scan_mode == BT_SCAN_IBEACON) ||
@@ -6999,8 +7045,14 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
       #endif
     }
     pBLEScan->setActiveScan(true); //active scan uses more power, but get results faster
-    pBLEScan->setInterval(50);
-    pBLEScan->setWindow(30);  // less or equal setInterval value
+    #ifdef MARAUDER_HELTEC_BLE
+      // 44% scan duty cycle preserves rock-solid concurrent BLE GATT notifications to Android
+      pBLEScan->setInterval(80);
+      pBLEScan->setWindow(35);
+    #else
+      pBLEScan->setInterval(50);
+      pBLEScan->setWindow(30);  // less or equal setInterval value
+    #endif
     pBLEScan->setMaxResults(0);
     if ((scan_mode == BT_SCAN_RAYBAN) ||
         (scan_mode == WIFI_SCAN_WAR_DRIVE) ||
@@ -7011,7 +7063,11 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
       pBLEScan->setDuplicateFilter(false);
     if ((scan_mode != WIFI_SCAN_WAR_DRIVE) &&
         (scan_mode != WIFI_SCAN_DETECT_FOLLOW)) {
-      pBLEScan->start(0, scanCompleteCB, false);
+      #ifdef HAS_NIMBLE_2
+        pBLEScan->start(0, false, false);
+      #else
+        pBLEScan->start(0, scanCompleteCB, false);
+      #endif
     }
     this->ble_initialized = true;
 
@@ -7024,11 +7080,17 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
 void WiFiScan::setupRemoteIdBle() {
   #ifdef HAS_BT
     #ifdef MARAUDER_HELTEC_BLE
-      fieldhubBleSuspendForBt("remoteid-ble");
+      fieldhubStartBtScanTimer("remoteid");
+      if (!NimBLEDevice::isInitialized()) {
+        NimBLEDevice::setScanFilterMode(CONFIG_BTDM_SCAN_DUPL_TYPE_DEVICE);
+        NimBLEDevice::setScanDuplicateCacheSize(0);
+        NimBLEDevice::init("");
+      }
+    #else
+      NimBLEDevice::setScanFilterMode(CONFIG_BTDM_SCAN_DUPL_TYPE_DEVICE);
+      NimBLEDevice::setScanDuplicateCacheSize(0);
+      NimBLEDevice::init("");
     #endif
-    NimBLEDevice::setScanFilterMode(CONFIG_BTDM_SCAN_DUPL_TYPE_DEVICE);
-    NimBLEDevice::setScanDuplicateCacheSize(0);
-    NimBLEDevice::init("");
     pBLEScan = NimBLEDevice::getScan();
     #ifndef HAS_NIMBLE_2
       pBLEScan->setAdvertisedDeviceCallbacks(&bluetoothScanCallbacks, false);
@@ -7038,7 +7100,7 @@ void WiFiScan::setupRemoteIdBle() {
     pBLEScan->setActiveScan(false);
     // Avoid repeatedly masking Wi-Fi beacons sent at an 80 ms cadence.
     pBLEScan->setInterval(83);
-    pBLEScan->setWindow(40);
+    pBLEScan->setWindow(35);
     pBLEScan->setMaxResults(0);
     pBLEScan->setDuplicateFilter(false);
     #ifdef HAS_NIMBLE_2
@@ -8877,6 +8939,7 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
       len -= 4;
       if (wifi_scan_obj.isFlockProbeRequest(snifferPacket->payload, len, src_addr)) {
           String probe_req_essid = wifi_scan_obj.checkEmptyProbe("");
+          wifi_scan_obj.flock_devices++;
           #ifdef HAS_SCREEN
             display_string.concat(MAGENTA_KEY);
             display_string.concat((String)snifferPacket->rx_ctrl.rssi);
@@ -8897,6 +8960,9 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
               display_obj.queueLine(display_string);
               display_obj.loading = false;
             }
+          #else
+            display_string = "[FLOCK WIFI] " + String(snifferPacket->rx_ctrl.rssi) + " dBm " +
+                             addr + " -> " + probe_req_essid;
           #endif
 
           Serial.println(display_string);

@@ -50,32 +50,33 @@ public final class CliHelpDialog {
             {"Target", "fh focus <kind> <id>", "fh focus ap 0", "Lock interaction onto one target (ap|sta|ble|ip|clear)"},
             {"Target", "fh results", "fh results", "Refresh post-scan last-10 paged JSON results"},
             {"Target", "clearlist -a / -c / -b", "clearlist -a", "Clear discovered AP, station, or BLE table"},
-            // Bluetooth & RF Sensors
-            {"BLE", "sniffbt [--dur N]", "sniffbt --dur 60", "BLE scan (<=60s countdown; >60s or 0 = SoftAP Wi-Fi bridge)"},
-            {"BLE", "sniffbt -t flock [--dur N]", "sniffbt -t flock --dur 60", "Detect Flock Safety / license-plate camera BLE beacons"},
-            {"BLE", "sniffbt -t airtag [--dur N]", "sniffbt -t airtag --dur 60", "Detect Apple AirTag / FindMy / DULT trackers"},
-            {"BLE", "sniffbt -t flipper [--dur N]", "sniffbt -t flipper --dur 60", "Detect nearby Flipper Zero BLE advertisements"},
-            {"BLE", "sniffbt -t meta [--dur N]", "sniffbt -t meta --dur 60", "Detect smart-glasses / wearable BLE broadcasts"},
-            {"BLE", "sniffskim [--dur N]", "sniffskim --dur 60", "Detect HC-03/HC-05 Bluetooth card skimmer signatures"},
-            {"BLE", "remoteid scan", "remoteid scan", "Receive FAA/ASTM OpenDroneID UAS broadcasts"},
+            // Bluetooth & RF Sensors (Concurrent Live BLE — stays connected!)
+            {"BLE", "sniffbt [--dur N]", "sniffbt", "Live concurrent BLE scan (untimed until STOP, or optional --dur sec)"},
+            {"BLE", "sniffbt -t flock [--dur N]", "sniffbt -t flock", "Dual-radio BLE + Wi-Fi Flock Safety / ALPR detector (live BLE)"},
+            {"BLE", "sniffbt -t airtag [--dur N]", "sniffbt -t airtag", "Detect Apple AirTag / FindMy / DULT trackers (live BLE)"},
+            {"BLE", "sniffbt -t flipper [--dur N]", "sniffbt -t flipper", "Detect nearby Flipper Zero BLE advertisements (live BLE)"},
+            {"BLE", "sniffbt -t meta [--dur N]", "sniffbt -t meta", "Detect smart-glasses / wearable BLE broadcasts (live BLE)"},
+            {"BLE", "sniffskim [--dur N]", "sniffskim", "Detect HC-03/HC-05 Bluetooth card skimmer signatures (live BLE)"},
+            {"BLE", "remoteid scan", "remoteid scan", "Receive FAA/ASTM OpenDroneID UAS broadcasts (BLE + Wi-Fi)"},
             {"BLE", "recon wifi / ble", "recon wifi", "Structured passive RF recon mission log"},
             // LAN Discovery
             {"LAN", "pingscan", "pingscan", "Ping-sweep the joined Wi-Fi subnet and populate IP list"},
             {"LAN", "arpscan", "arpscan", "ARP neighbor discovery on joined Wi-Fi subnet"},
             {"LAN", "portscan -a -t <ipIdx>", "portscan -a -t 0", "Audit common TCP ports on a specific LAN IP index"},
-            // CAN Bus (Header J3: Pin 4 TX, Pin 6 RX)
+            // CAN Bus (Header J3: Pin 4 TX, Pin 6 RX — dormant until started)
             {"CAN", "fh can pinout", "fh can pinout", "Show CANH->Pin 4 (TX) / CANL->Pin 6 (RX) diagram on OLED"},
             {"CAN", "fh can start <kbps>", "fh can start 500 listen", "Start safe Listen-Only CAN sniffer (125/250/500/1000 kbps)"},
             {"CAN", "fh can obd [kbps]", "fh can obd 500", "Read-only SAE J1979 Mode 01 OBD-II telemetry (RPM/Speed/Coolant)"},
             {"CAN", "fh can filter <hex|clear>", "fh can filter 7E8", "Focus CAN Bus output onto one arbitration ID"},
             {"CAN", "fh can stop", "fh can stop", "Stop ESP32-S3 TWAI CAN driver cleanly"},
             // Watchlist, OUI, LoRa & System
+            {"System", "fh auth <4-digit-PIN>", "fh auth ", "Authenticate wireless BLE link with the 4-digit OLED Pairing PIN"},
             {"System", "fh oui <MAC|OUI>", "fh oui 60:60:1F", "Resolve MAC/OUI to local Heltec vendor & model database"},
             {"System", "fh protect <MAC> <0|1> [lbl]", "fh protect AA:BB:CC:11:22:33 1 Sensor", "Toggle Protected IoT Sensor guardrail for a MAC"},
             {"System", "fh watch <key> <0|1> [lbl]", "fh watch AA:BB:CC 1 Perimeter", "Add/remove MAC, OUI, or SSID to Watchlist alerts"},
             {"System", "fh sentry <0|1> [peerHex]", "fh sentry 1 ", "Enable/disable 915 MHz LoRa Sentry push alerts"},
-            {"System", "fh stealth <0|1>", "fh stealth 1", "Blank Heltec OLED after 3s idle (tap PRG to wake)"},
-            {"System", "fh bt_timer <sec>", "fh bt_timer 60", "Set BT scan timer (1-60s countdown; 0 or >60s Wi-Fi bridge)"},
+            {"System", "fh stealth <0|1>", "fh stealth 1", "Blank Heltec OLED after 3s idle once unlocked (tap PRG to wake)"},
+            {"System", "fh bt_timer <sec>", "fh bt_timer 0", "Set default BT auto-stop timer (0 = untimed live BLE until STOP)"},
             {"System", "fh announce", "fh announce", "Broadcast Reticulum 915 MHz LoRa node announce"},
             {"System", "fh stop / stopscan", "stopscan", "Immediately stop all active scans, CAN, and logging"}
     };
