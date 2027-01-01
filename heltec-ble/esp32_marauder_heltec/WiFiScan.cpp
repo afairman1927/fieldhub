@@ -18,6 +18,8 @@
 #include <esp_idf_version.h>
 #ifdef MARAUDER_HELTEC_BLE
   #include "fieldhub_heltec_ui.h"
+  #include "oui_db.h"
+  #include "net.h"
   #define Serial cliIO
 #endif
 
@@ -2503,6 +2505,16 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
       return;
     }
   #endif
+  // Guarantee clean radio handoff when switching modes (especially to/from SoftAP portal).
+  if (scan_mode != WIFI_SCAN_OFF && currentScanMode != WIFI_SCAN_OFF) {
+    #if defined(HAS_CSI_MOTION)
+      if (currentScanMode == WIFI_SCAN_CSI_MOTION) {
+        csi_motion_obj.stop();
+      }
+    #endif
+    StopScan(WIFI_SCAN_OFF);
+    currentScanMode = WIFI_SCAN_OFF;
+  }
   this->initWiFi(scan_mode);
   if (scan_mode == WIFI_SCAN_OFF) {
     #ifdef HAS_ACT_LED
@@ -2529,8 +2541,12 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
            (scan_mode == REMOTE_ID_SCAN_TARGET)) {
     RunRemoteIdScan(scan_mode, color);
   }
-  else if (scan_mode == WIFI_SCAN_EVIL_PORTAL)
+  else if (scan_mode == WIFI_SCAN_EVIL_PORTAL) {
     RunEvilPortal(scan_mode, color);
+    if (!evil_portal_obj.isRunning()) {
+      scan_mode = WIFI_SCAN_OFF;
+    }
+  }
   else if (scan_mode == WIFI_SCAN_EAPOL)
     RunEapolScan(scan_mode, color);
   else if (scan_mode == WIFI_SCAN_ACTIVE_EAPOL)
@@ -4097,6 +4113,13 @@ void WiFiScan::RunSaveSSIDList(bool save_as) {
 void WiFiScan::RunEvilPortal(uint8_t scan_mode, uint16_t color) {
   startLog("evil_portal");
 
+  #ifdef MARAUDER_HELTEC_BLE
+    netSetWifiBusy(true);
+  #endif
+  if (this->wifi_initialized) {
+    esp_wifi_set_promiscuous(false);
+  }
+
   this->setLEDMode(MODE_SNIFF);
 
   #ifdef HAS_SCREEN
@@ -4112,7 +4135,11 @@ void WiFiScan::RunEvilPortal(uint8_t scan_mode, uint16_t color) {
     esp_wifi_init(&cfg);
   #endif
 
-  evil_portal_obj.begin(ssids, access_points);
+  if (!evil_portal_obj.begin(ssids, access_points)) {
+    evil_portal_obj.cleanup();
+    Serial.println(F("[PORTAL] Failed to start: set an AP name and select an HTML file in /portals/"));
+    return;
+  }
   this->wifi_initialized = true;
   initTime = millis();
 }
@@ -9541,6 +9568,34 @@ void WiFiScan::sendProbeAttack(uint32_t currentTime) {
 }
 
 void WiFiScan::sendDeauthFrame(uint8_t bssid[6], int channel, uint8_t mac[6]) {
+  #ifdef MARAUDER_HELTEC_BLE
+    bool blocked = ouiIsProtectedBytes(bssid) || ouiIsProtectedBytes(mac);
+    if (!blocked && mac[0] == 0xFF && mac[1] == 0xFF && mac[2] == 0xFF &&
+        mac[3] == 0xFF && mac[4] == 0xFF && mac[5] == 0xFF &&
+        access_points && stations) {
+      // Also protect any AP that hosts a protected IoT station against broadcast frames.
+      for (int i = 0; i < access_points->size() && !blocked; i++) {
+        if (memcmp(access_points->get(i).bssid, bssid, 6) == 0) {
+          for (int s = 0; s < stations->size(); s++) {
+            Station st = stations->get(s);
+            if (st.ap == (uint16_t)i && ouiIsProtectedBytes(st.mac)) {
+              blocked = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    if (blocked) {
+      static uint32_t lastGuardMs = 0;
+      if (millis() - lastGuardMs >= 1000) {
+        lastGuardMs = millis();
+        Serial.println(F("[GUARD] Blocked frame targeting a protected IoT MAC or its AP"));
+      }
+      return;
+    }
+  #endif
+
   WiFiScan::set_channel = channel;
   this->changeChannel(channel);
   delay(1);

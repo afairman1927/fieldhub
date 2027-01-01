@@ -2,9 +2,9 @@
   <img src="assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (`FHM v0.4.0`)
+# FIELDHUB Marauder (`FHM v0.5.0`)
 
-A **single-board, headless ESP32 Marauder field operations, RF auditing, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), paired **automatically over BLE** to its companion Android application.
+A **single-board, headless ESP32 Marauder field operations, RF auditing, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), paired **automatically over BLE** to its companion Android application with **full bidirectional OLED <-> Android UI synchronization**.
 
 No second board, no inter-board UART wiring, and no external GPS module required. Power on the Heltec, open the app on your Android phone, and it discovers and links to **`FIELDHUB`** automatically over Bluetooth Low Energy.
 
@@ -18,27 +18,34 @@ No second board, no inter-board UART wiring, and no external GPS module required
 
 FIELDHUB Marauder (`FHM`) combines a custom **ESP32 Marauder** firmware tailored for the Heltec V4.3 R2 with expanded field-operations capabilities inspired by modern portable RF/security suites (Flock/tracker detection, Bruce/field-tool workflows, CSI motion sensing, drone RemoteID, and off-grid LoRa comms):
 
-- **Single-Board Headless Heltec V4.3 R2**: Runs the full Wi-Fi + Bluetooth Marauder engine, 5-line SSD1306 OLED status dashboard, single-button PRG menu, battery voltage telemetry, white activity LED, and 915 MHz US band Reticulum LoRa on one ESP32-S3R2 (`16 MB` flash, `2 MB` QSPI PSRAM).
-- **Automatic Phone BLE Pairing**: Open the Android app and it scans for the `FIELDHUB` GATT service UUID and connects automatically — no Android Bluetooth Settings pairing dance required.
-- **Phone-GPS WiGLE 1.4 Wardriving**: Uses your Android phone's built-in 1 Hz GPS (with a foreground location service so it keeps logging with the screen off) paired with Heltec `sniffbeacon` to write clean, best-RSSI deduplicated WiGLE 1.4 `.csv` files directly to your phone and `Downloads/FIELDHUB/`.
-- **Phone-Local Scan Logging + RAM-Buffered Packet Captures**: Routine Wi-Fi scans and wardrives stay 100% on your phone (`SavePCAP` disabled on Heltec). High-bandwidth packet captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) use Heltec's RAM double-buffer temporarily, then automatically pull to the phone over BLE with CRC32 verification and clear the temporary Heltec file on `STOP`.
-- **Surveillance, Tracker & Drone Detection**: Built-in passive detectors for **Flock Safety / ALPR cameras** (`sniffbt -t flock` + standalone OLED menu), **AirTag / FindMy**, **Flipper Zero**, **Meta glasses**, **iBeacons**, **BLE skimmers**, **FAA Drone RemoteID** (`remoteid`), **Wi-Fi Pineapples** (`sniffpinescan`), **Multi-SSID beacons**, and **MAC followers** (`mactrack`).
-- **RF Sensing & Field Tools**: **Wi-Fi CSI Motion Monitor** (`csimotion`), **Foxhunt RSSI direction-finding** (`foxhunt`), **Recon Mission** (`recon`), LAN discovery (`pingscan`, `arpscan`, `portscan`), 6 NVS-backed macros with `wait <ms>`, and Bluetooth auto-pause / auto-resume (`fh bt_timer` or `--dur <sec>`) with an 8 KB RAM console buffer so detections flush to the phone on reconnect.
-- **915 MHz US Band Reticulum LoRa**: `microReticulum` + `RadioLib` driving the Heltec's SX1262 + KCT8103L PA/LNA FEM (`902–928 MHz`, default `915.0 MHz`, BW `125 kHz`, SF `8`, CR `5`, `2 dBm`), plus optional Wi-Fi STA UDP bridging that automatically yields whenever Marauder scans Wi-Fi.
+- **Animated Icon OLED Carousel & Categorized Directories**: The 128×64 SSD1306 OLED renders crisp 24×24 monochrome bitmap icons with centered labels directly underneath and smooth **right-to-left slide transitions**, organized into 8 navigable categories: **`WarDriver`**, **`WiFi`**, **`Bluetooth`**, **`Portals`**, **`LoRa RNS`**, **`MAC Lookup`**, **`Macros`**, and **`System`**.
+- **Full Bidirectional Heltec OLED <-> Android Sync**:
+  - **APK -> Heltec**: Switching tabs/categories, pressing **RNS Announce**, toggling **Phone-GPS Wardrive**, **Phone-Only Logging**, **Portal selection/start/stop**, or **Protected IoT MACs** immediately animates and displays live toast feedback on the Heltec OLED.
+  - **Heltec -> APK**: Navigating or selecting with the Heltec **PRG** button immediately animates the app's **Live OLED Mirror Strip**, switches the Android app to the matching tab/category, and can start/stop Phone-GPS Wardriving directly from the board.
+- **Local Heltec OUI Vendor/Model Database & Protected IoT Sensor Guardrail**:
+  - Ships with a curated `PROGMEM` IEEE OUI database (~140 entries covering drones, Flock/cameras/trackers, IoT sensors, and networking gear) plus an extensible LittleFS `/oui_db.csv` where exact 6-byte MACs or 3-byte OUIs can be defined or bulk-imported from GitHub CSVs over BLE — resolving Vendor, Model, and Category on **both** Heltec OLED and Android.
+  - Includes a persistent **Protected IoT Sensor Guardrail** (`/protected_macs.txt`): mark your own IoT sensors **`[PROTECTED]`** from either OLED or Android so active disruption frames are automatically blocked for those MACs and any AP hosting them.
+- **Conflict-Free Captive Portal & `/portals/` Directory**:
+  - Dedicated LittleFS `/portals/` directory (seeded with a benign `/portals/lab_status.html` connectivity check — zero login/credential fields). Upload your own `.html` files straight from Android over chunked BLE, and select/start/stop any portal from **either** Heltec OLED or Android.
+  - Automatic Wi-Fi state-machine handoff stops competing Wi-Fi scans, CSI Motion, Recon, and Reticulum Wi-Fi UDP before SoftAP startup and resets `WiFi.mode(WIFI_OFF)` on stop so subsequent scans never conflict.
+- **Automatic Phone BLE Pairing & Phone-GPS WiGLE 1.4 Wardriving**: Auto-connects over BLE without Android Settings pairing, uses your phone's 1 Hz GPS (with a foreground service for screen-off logging) paired with Heltec `sniffbeacon`, and writes deduplicated WiGLE 1.4 `.csv` files directly to phone storage and `Downloads/FIELDHUB/`.
+- **Phone-Local Scan Logging + RAM-Buffered Packet Captures**: Routine scans stay 100% on your phone (`SavePCAP disable` on Heltec). High-bandwidth packet captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) temporarily use Heltec's RAM double-buffer, then auto-pull with CRC32 verification and clear the temporary file on `STOP`.
+- **Surveillance, Tracker, Drone & RF Sensing Tools**: Passive detectors for **Flock Safety / ALPR cameras**, **AirTag / FindMy**, **Flipper Zero**, **Meta glasses**, **iBeacons**, **BLE skimmers**, **FAA Drone RemoteID** (`remoteid`), **Wi-Fi Pineapples**, **Multi-SSID beacons**, **MAC followers**, **Wi-Fi CSI Motion Monitor** (`csimotion`), **Foxhunt RSSI**, **Recon Mission**, 6 NVS macros, and BLE auto-pause/auto-resume (`--dur <sec>`).
+- **915 MHz US Band Reticulum LoRa**: `microReticulum` + `RadioLib` on SX1262 + KCT8103L FEM (`902–928 MHz`, default `915.0 MHz`, BW `125 kHz`, SF `8`, CR `5`, `2 dBm`), plus optional Wi-Fi STA UDP bridging that automatically yields whenever Marauder or Portals use Wi-Fi.
 
 ---
 
-## Quick Start (Prebuilt Beta Release)
+## Quick Start (Prebuilt Release)
 
-Download the latest release assets from **[Releases (`v0.4.0-beta.1`)](https://github.com/afairman1927/fieldhub/releases/tag/v0.4.0-beta.1)**:
+Download the latest release assets from **[GitHub Releases](https://github.com/afairman1927/fieldhub/releases)**:
 
 1. **Flash the Heltec WiFi LoRa 32 V4.3 R2** at offset `0x0` (put board into flash/bootloader mode via USB-C):
    ```powershell
    esptool --chip esp32s3 --baud 921600 write_flash 0x0 FIELDHUB_Heltec_merged_0x0.bin
    ```
    *(Or flash directly from Chrome/Edge using [esptool-js](https://espressif.github.io/esptool-js/) at address `0x0`.)*
-2. **Install the Android Companion App**: Download `FIELDHUB-v0.4.0-beta.1-android.apk` (`2.2 MB`, Android 12+ / API 31+) directly on your phone and allow **Nearby Devices** (and **Fine Location** when using Phone-GPS Wardrive).
-3. **Power On & Auto-Link**: Reset the Heltec; confirm the OLED shows `BLE: ready`, open the **FIELDHUB** app, and watch the status badge turn **`BLE OK`** automatically.
+2. **Install the Android Companion App**: Install the release APK (Android 12+ / API 31+) directly on your phone and allow **Nearby Devices** (and **Fine Location** when using Phone-GPS Wardrive).
+3. **Power On & Auto-Link**: Reset the Heltec; confirm the animated icon OLED carousel appears, open the **FIELDHUB** app, and watch the status badge turn **`BLE OK`** automatically with the **Live OLED Mirror Strip** synced in real time.
 4. **Enable LoRa (Optional)**: Screw on a **915 MHz LoRa antenna first**, then open the **LoRa RNS** tab to enable the radio and save/reboot.
 
 ---
@@ -46,16 +53,16 @@ Download the latest release assets from **[Releases (`v0.4.0-beta.1`)](https://g
 ## Android Companion Application
 
 <p align="center">
-  <img src="assets/banner-android-app.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Android Application Banner" width="100%" />
+  <img src="assets/banner-android-app.jpg" alt="FIELDHUB Marauder Android Application Banner" width="100%" />
 </p>
 
-Built as a native Android Studio Gradle project (`heltec-ble/android/`, `minSdk 31`, `targetSdk 35`, Java 17) with a persistent connection + **`STOP`** bar and 4 tabs:
+Built as a native Android Studio Gradle project (`heltec-ble/android/`, `minSdk 31`, `targetSdk 35`, Java 17) with a persistent connection + **`STOP`** bar, a **Live Heltec OLED Mirror Strip** (with right-to-left slide animation and `<` / `OK` / `>` / `↩` remote controls), and 4 tabs:
 
 | Tab | What It Does |
 |---|---|
-| **Console** | One-tap **Start Wardrive (Phone GPS)** banner, categorized **Wi-Fi**, **Flock/BT**, and **Lists** quick chips, interactive **Tools** launcher (Flock/Trackers, Foxhunt, CSI Motion, RemoteID, Recon, Channel/Lists/Geofence, LAN Discovery), BT auto-resume timer picker, 6 editable NVS macros, live monospace console, and raw CLI input |
-| **LoRa RNS** | 915 MHz Reticulum node status & tap-to-copy 32-hex node hash, Announce, tap-to-select peers, encrypted messaging with delivery receipts, and SX1262 + KCT8103L radio configuration |
-| **Captures** | **Phone-local file manager** for WiGLE 1.4 wardrive `.csv` files, timestamped network scan `.log` files, and auto-pulled `.pcap` files (View, Share, copy to `Downloads/FIELDHUB/`, Delete) plus Heltec temporary capture buffer status |
+| **Console** | Animated right-to-left icon+word Category Carousel mirroring the Heltec OLED (**`WarDriver`**, **`WiFi`**, **`Bluetooth`**, **`Portals`**, **`MACs`**, **`Macros`**): Phone-GPS Wardrive controls, passive Wi-Fi/BT/Flock/RemoteID tools, `/portals/` HTML selector & BLE file uploader, local OUI/Model lookup + GitHub CSV importer + **Protected IoT MAC** toggles, 6 editable NVS macros, live monospace console, and raw CLI input |
+| **LoRa RNS** | 915 MHz Reticulum node status & tap-to-copy 32-hex node hash, Announce (mirrored to OLED), tap-to-select peers, encrypted messaging with delivery receipts, and SX1262 + KCT8103L radio configuration |
+| **Captures** | **Phone-local file manager** for WiGLE 1.4 wardrive `.csv` files, timestamped network scan `.log` files, and auto-pulled `.pcap` files (View, Share, copy to `Downloads/FIELDHUB/`, Delete) plus Heltec temporary buffer status |
 | **GPS / System** | Live **Phone GPS** lock/satellites/coordinates/speed, Copy Coords, Open in Maps, Heltec hardware telemetry (battery % & mV, heap, PSRAM, uptime, RNS state), and optional Wi-Fi STA join/off for Reticulum UDP |
 
 ---
@@ -83,9 +90,10 @@ Built as a native Android Studio Gradle project (`heltec-ble/android/`, `minSdk 
 
 | Action | Behavior |
 |---|---|
-| **Short press** | Next OLED menu item (`Status`, `scanall`, `sniffbeacon`, `sniffprobe`, `Flock Sniff`, `sniffbt`, `stopscan`, `RNS Announce`, `Macro 1`, `Macro 2`, `Restart`) |
-| **Hold 0.65 s – 5 s, release** | Execute highlighted menu item |
-| **Hold 5 s** | Emergency stop all scans/macros/downloads & immediately resume phone BLE |
+| **Short press (< 0.6 s)** | Slide right-to-left to the next category or submenu item (mirrored live to Android APK) |
+| **Hold 0.6 s – 2.4 s, release** | Open highlighted category submenu, execute highlighted tool/macro, select portal HTML, or toggle Protected IoT MAC |
+| **Hold 2.4 s – 5 s** | Back out of current submenu to top-level categories |
+| **Hold 5 s** | Emergency stop all active scans, portals, macros, and downloads & immediately resume phone BLE |
 
 ---
 

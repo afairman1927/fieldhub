@@ -2,7 +2,7 @@
   <img src="../assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (FHM v0.4.0) — CLI & Tool Reference Manual
+# FIELDHUB Marauder (FHM v0.5.0) — CLI & Tool Reference Manual
 
 Complete syntax reference and function guide for the ESP32 Marauder CLI and FIELDHUB control commands compiled into the standalone **Heltec WiFi LoRa 32 V4.3 R2** (`MARAUDER_HELTEC_BLE`) firmware.
 
@@ -209,16 +209,18 @@ Join an authorized Wi-Fi network first using `join`, then run LAN discovery comm
 
 ---
 
-## 9. Upstream Active Lab-Testing CLI Modules (Scope Notice)
+## 9. Captive Portal `/portals/` Workflow & Scope Notice
 
-The compiled firmware preserves upstream ESP32 Marauder CLI commands (`evilportal`, `karma`, `attack`, `spoofat`) for isolated, authorized hardware-lab testing:
+### Conflict-Free Captive Portal (`/portals/`)
+- On LittleFS mount, FIELDHUB automatically creates **`/portals/`** and seeds a transparent, benign connectivity-check page (`/portals/lab_status.html`, zero login/password fields) if no `.html` files are present.
+- **Zero Wi-Fi conflicts:** Starting a portal (`fh portal_start` or `evilportal -c start`) automatically stops active Wi-Fi scans, CSI Motion, Recon Mission, and yields Reticulum Wi-Fi UDP before switching to SoftAP mode (`172.0.0.1`). Stopping the portal (`fh portal_stop` or `stopscan`) tears down DNS + SoftAP and resets `WiFi.mode(WIFI_OFF)` so subsequent Wi-Fi tools start cleanly.
+- Upload custom `.html` pages from Android (**Console -> Portals -> Upload .html to /portals/**) or select/start/stop any `/portals/*.html` file from either the Android APK or the Heltec OLED **`Portals`** submenu.
+- Upstream CLI compatibility: `evilportal -c <start [-w <file.html>] | sethtml <file.html> | setap <ap_idx> | sethtmlstr>` looks in `/portals/<file.html>` first and falls back to `/<file.html>`.
 
-- `evilportal -c <start [-w <html.html>] | sethtml <html.html> | setap <ap_idx> | sethtmlstr>` — Captive portal server serving a user-supplied authorized lab HTML page from LittleFS (`/`). No deceptive or third-party login templates are included in this repository.
-- `karma -p <probe_idx>` — Starts SoftAP using a selected probe SSID index from `list -p`.
-- `attack -t <quiet|csa|sae|beacon [-l/-r/-a]|deauth [-c]/[-s <src>] [-d <dst>]|probe|rickroll|funny|badmsg [-c]|sleep [-c]>` — Upstream Wi-Fi frame-generation test suite.
-- `blespam -t <...>` — Intentionally disabled (no-op) in this firmware build (`WiFiScan::executeBLESpam`).
-
-Only execute active RF transmission or captive-portal tests inside an isolated, authorized test environment you own.
+### Scope & Protocol Safety Notes
+- **Protected IoT Sensor Guardrail:** Any MAC marked `[PROTECTED]` in `/protected_macs.txt` (via `fh protect`, Android **MACs** tab, or Heltec OLED **MAC Lookup**) is protected at the firmware transmit layer; frames targeting a protected MAC or broadcast frames targeting an AP hosting a protected station are automatically blocked with `[GUARD] Blocked frame targeting a protected IoT MAC or its AP`.
+- **BLE & Drone Boundaries:** Bluetooth Low Energy has no 802.11-style deauthentication frame, and active disruption of drones is unlawful and not provided in the FIELDHUB UI or macros. Drone monitoring uses passive FAA/ASTM F3411 **RemoteID** (`remoteid`) and local **OUI Vendor/Model** identification.
+- Only execute active RF transmission or captive-portal tests inside an isolated, authorized lab environment you own.
 
 ---
 
@@ -230,18 +232,40 @@ Intercepted directly by `fieldhub_heltec_ui.cpp` over BLE `CMD` (`7f1d0002-...`)
 |---|---|---|
 | `fh status` | `fh status` | Emits `@FH:STATUS:{...}` JSON (hardware, scan state, BT pause/timer, battery % & mV, external GPS, heap, PSRAM, LittleFS usage, uptime, Wi-Fi IP, Reticulum summary). |
 | `fh net` | `fh net` | Emits `@FH:NET:{...}` JSON (Reticulum stack state, LoRa state, 32-hex node hash, RX/TX/RSSI/SNR, radio config, peers, recent messages). |
-| `fh announce` | `fh announce` | Broadcasts a Reticulum node announce over active interfaces (915 MHz LoRa and/or idle Wi-Fi UDP). |
+| `fh announce` | `fh announce` | Broadcasts a Reticulum node announce and flashes `RNS Announce` on the Heltec OLED. |
 | `fh send` | `fh send <32-hex-hash> <message>` | Sends an encrypted Reticulum message (1–200 chars) to a discovered peer hash with delivery receipt tracking. |
 | `fh radio` | `fh radio <0\|1> <freq> <bw> <sf> <cr> <pwr> [udp:0\|1]` | Validates US ISM parameters (`902–928 MHz`, BW `125/250/500`, SF `7–12`, CR `5–8`, SX1262 drive `-9..10 dBm`), persists to NVS, and reboots to apply. **Attach 915 MHz antenna before setting `<0|1>` to `1`.** |
-| `fh files` | `fh files` | Emits `@FH:FILES:[...]` listing non-system files on LittleFS (excluding `/settings.json`, `/SCRIPTS`, and microReticulum stores). |
-| `fh dl` | `fh dl <path>` | Streams a LittleFS file over the BLE `DATA` characteristic (`[uint32_t offset LE][<=200 B payload]`) framed by `@FH:DL_META:` and `@FH:DL_DONE:` with CRC32. |
-| `fh dl_cancel` | `fh dl_cancel` | Aborts an active BLE file download. |
-| `fh rm` | `fh rm <path>` | Deletes a capture/user file from LittleFS (refuses internal system files). |
-| `fh macros` | `fh macros` | Emits `@FH:MACROS:[...]` for all 6 NVS macro slots (`0`–`5`). |
-| `fh macro_set` | `fh macro_set <0-5> <name>\|<cmds with \n>` | Saves a macro slot to NVS (max 20-char name, 500-char body). Supports `wait <ms>` delays (`1`–`600000 ms`) between lines. |
-| `fh macro_run` | `fh macro_run <0-5>` | Executes macro slot `0`–`5`. |
+| `fh ui` | `fh ui sync` <br> `fh ui nav <catId> [subIdx]` <br> `fh ui step <-1\|1>` <br> `fh ui select\|back` <br> `fh ui toast <text>` <br> `fh ui wd <0\|1>` | Drives and synchronizes the Heltec SSD1306 animated icon carousel (`wardriver`, `wifi`, `bluetooth`, `portals`, `lora`, `macs`, `macros`, `system`), flashes a toast overlay on OLED, or mirrors Phone-GPS Wardrive state (`wd 1`/`0`). Emits `@FH:UI:{...}`. |
+| `fh portals` | `fh portals` | Refreshes `/portals/` (and legacy `/` `.html` files) and emits `@FH:PORTALS:{active,ap,running,files:[...]}`. |
+| `fh portal_sel` | `fh portal_sel <file.html>` | Selects the active HTML file from `/portals/`, persists it in NVS, updates OLED, and emits `@FH:PORTALS:`. |
+| `fh portal_ap` | `fh portal_ap <ssid>` | Sets and persists the SoftAP SSID (1–31 chars) used by `fh portal_start`. |
+| `fh portal_start` | `fh portal_start [ssid]` | Cleanly stops competing Wi-Fi/CSI/Recon modes, yields Reticulum Wi-Fi UDP, and starts the captive portal SoftAP with the selected `/portals/` HTML file. |
+| `fh portal_stop` | `fh portal_stop` | Stops DNS/SoftAP, resets `WiFi.mode(WIFI_OFF)`, and emits updated `@FH:PORTALS:` and `@FH:UI:`. |
+| `fh portal_rm` | `fh portal_rm <file.html>` | Deletes an HTML file from `/portals/` (stopping the portal first if currently serving that file). |
+| `fh targets` | `fh targets` | Emits `@FH:TARGETS:{aps:[...],ble:[...],oui:{builtin,custom,protected:[...]}}` enriched with Heltec's local OUI Vendor/Model database and Protected IoT status. |
+| `fh oui` | `fh oui <MAC or OUI>` | Resolves a 3-byte OUI (`AA:BB:CC`) or 6-byte MAC (`AA:BB:CC:DD:EE:FF`) against LittleFS `/oui_db.csv` and compiled-in `PROGMEM` entries; emits `@FH:OUI:{...}` and flashes Vendor on OLED. |
+| `fh oui_add` | `fh oui_add <MAC_or_OUI>\|<Vendor>\|<Model>\|<Category>` | Appends or updates a custom exact-MAC or 3-byte OUI definition in LittleFS `/oui_db.csv` and refreshes `@FH:TARGETS:`. |
+| `fh protect` | `fh protect <MAC> <0\|1> [label]` | Adds (`1`) or removes (`0`) a MAC address from LittleFS `/protected_macs.txt` (Protected IoT Sensor Guardrail) and syncs both OLED and Android immediately. |
+| `fh put_begin` / `put_data` / `put_end` / `put_abort` | `fh put_begin <path>` <br> `fh put_data <base64>` <br> `fh put_end` | Safe chunked Base64 BLE file uploader restricted strictly to `/portals/*.html` (max 48 KB), `/oui_db.csv` (max 256 KB), and `/protected_macs.txt` (max 16 KB). Atomically replaces target file and reloads portals/OUI DB on completion. |
+| `fh files` | `fh files` | Emits `@FH:FILES:[...]` listing user capture files on LittleFS (excluding system, portal, and OUI DB files). |
+| `fh dl` / `fh dl_cancel` / `fh rm` | `fh dl <path>` / `fh dl_cancel` / `fh rm <path>` | Streams a capture file over BLE `DATA` with CRC32 verification, cancels an active transfer, or deletes a capture file. |
+| `fh macros` / `macro_set` / `macro_run` | `fh macros` <br> `fh macro_set <0-5> <name>\|<cmds with \n>` <br> `fh macro_run <0-5>` | Lists, edits (max 20-char name, 500-char body with `wait <ms>`), or executes the 6 NVS macro slots. |
 | `fh bt_timer` | `fh bt_timer <0-3600>` | Sets and persists the default BT scan auto-stop timer in seconds (`0` = manual PRG 5 s hold only; default `45`). |
-| `fh wifi_join` | `fh wifi_join <ssid>\|<pass>` | Joins a local Wi-Fi AP in STA mode for optional Reticulum UDP bridging (auto-yields during Marauder Wi-Fi scans). |
-| `fh wifi_off` | `fh wifi_off` | Disconnects Wi-Fi STA and powers down the Wi-Fi interface. |
-| `fh stop` | `fh stop` | Aborts macros/downloads, stops Recon Mission and CSI Motion, executes `stopscan`, and resumes BLE if suspended. |
+| `fh wifi_join` / `fh wifi_off` | `fh wifi_join <ssid>\|<pass>` / `fh wifi_off` | Joins or disconnects Wi-Fi STA for optional Reticulum UDP bridging (cleanly stops any running portal first). |
+| `fh stop` | `fh stop` | Aborts macros/downloads/uploads, stops Recon/CSI/Portal/scans, executes `stopscan`, and resumes BLE if suspended. |
 | `fh ping` | `fh ping` | Returns `@FH:ACK:{"cmd":"ping"}` link heartbeat. |
+
+---
+
+## 11. Local OUI CSV Format (`/oui_db.csv`)
+
+You can import custom vendor/model CSV files from GitHub directly via **Console -> MACs -> Import OUI CSV** (uploaded over BLE to `/oui_db.csv`). Supported CSV line formats (header lines and `#` comments are ignored automatically):
+
+```csv
+# Exact 6-byte MAC override (highest priority) or 3-byte OUI prefix
+AA:BB:CC:DD:EE:FF,Shelly,Temp & Humidity Plus,IoT
+60:60:1F,DJI,Mavic / Phantom / Mini,Drone
+24:6F:28,Espressif,ESP32 Sensor Node,IoT
+# Standard 2-column IEEE OUI CSVs are also accepted (Model defaults to Generic):
+DC:A6:32,Raspberry Pi Trading
+```

@@ -2,9 +2,9 @@
   <img src="../assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (FHM v0.4.0) — Heltec WiFi LoRa 32 V4.3 R2 + Android BLE Companion
+# FIELDHUB Marauder (FHM v0.5.0) — Heltec WiFi LoRa 32 V4.3 R2 + Android BLE Companion
 
-A **single-board, headless custom ESP32 Marauder build** for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM) with **915 MHz US band Reticulum LoRa**, **Phone-GPS WiGLE 1.4 wardriving**, **phone-local scan logging**, and an **auto-pairing Android Studio (Gradle)** BLE companion app.
+A **single-board, headless custom ESP32 Marauder build** for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM) with an **animated icon OLED carousel**, **bidirectional OLED <-> Android sync**, **local OUI Vendor/Model DB + Protected IoT guardrail**, **conflict-free `/portals/` manager**, **915 MHz US band Reticulum LoRa**, **Phone-GPS WiGLE 1.4 wardriving**, and an **auto-pairing Android Studio (Gradle)** BLE companion app.
 
 > **Use only on networks, spectrum, and devices you own or have explicit permission to assess.**
 >
@@ -16,13 +16,21 @@ A **single-board, headless custom ESP32 Marauder build** for the **Heltec WiFi L
 
 > **Full CLI & Tool Syntax Manual:** See [MARAUDER_MANUAL.md](MARAUDER_MANUAL.md) for complete command definitions, flags, and syntax for every Marauder and `fh` control function.
 
-- **Full Marauder Engine (`MARAUDER_HELTEC_BLE`)**: Wi-Fi AP/station scanning, beacon/probe/raw/deauth/PMKID/SAE/Pwnagotchi/PineScan/MultiSSID sniffing, MAC tracking, RemoteID drone receiver, Wi-Fi CSI Motion Monitor (`csimotion`), Foxhunt RSSI tracking (`foxhunt`), Recon Mission (`recon`), Evil Portal (`evilportal`), target lists, geofences, settings, and full CLI.
-- **Bluetooth & Surveillance Detection with Auto-Resume (`HAS_BT` + `HAS_NIMBLE_2`)**: `sniffbt -t flock` (Flock Safety / ALPR camera detector, also on the standalone OLED PRG menu), `airtag`, `flipper`, `meta`, `ibeacon`, `sniffskim`, `remoteid scan`, and `recon ble` automatically notify the Android app, cleanly suspend the phone BLE GATT link, buffer detections in an 8 KB console ring buffer, run for a configurable timer (`fh bt_timer <sec>`, default 45 s, or per-command `--dur <sec>`), and automatically resume BLE advertising so the phone reconnects and receives buffered detections. Holding the PRG button for 5 s stops any active scan immediately.
-- **Reticulum 915 MHz US LoRa (`net.h` / `net.cpp`)**: `microReticulum` + `RadioLib` on SX1262 + KCT8103L FEM (902–928 MHz US ISM band, default 915.0 MHz, BW 125 kHz, SF 8, CR 5, 2 dBm) plus optional Wi-Fi STA UDP bridging that automatically yields whenever Marauder owns the Wi-Fi radio.
-- **Internal 16 MB Flash Captures (`HAS_FLASH_SD`)**: Custom `partitions.csv` allocates `7.875 MB` to LittleFS (`spiffs` subtype) aliased cleanly to Marauder's `SD` storage layer for `.pcap`, `.csv`, and wardrive files. Captures browse and download to Android `Downloads/FIELDHUB/` over the BLE `DATA` characteristic with live progress and CRC32 verification.
-- **Onboard GNSS (`HAS_GPS`)**: Powers and reads a GNSS module plugged into the Heltec V4.3 R2's SH1.25-8P GNSS socket (`GPIO 39/38/34/40/42/41`).
-- **Battery, OLED, PRG Button, LED & Macros**: Switched ADC battery reading (`GPIO 37` + `GPIO 1`), 5-line OLED dashboard, single-button PRG menu (short press = next, hold 0.65 s = select, hold 5 s = stop scan + home), white status LED (`GPIO 35`), and 6 NVS-backed macros supporting `wait <ms>`.
-- **Dual Console Routing (`cli_io.h`)**: Thread-safe spinlock ring buffers mirror Marauder CLI output simultaneously to the BLE `CONSOLE` characteristic and USB-C CDC Serial, with deferred Core-1 notifications so Core-0 Wi-Fi/BT callbacks never deadlock NimBLE.
+- **Animated Icon SSD1306 OLED Carousel (`fh_oled_carousel.cpp` + `oled_icons.h`)**: 24×24 XBM bitmap icons with centered labels directly underneath and smooth 180 ms right-to-left cubic ease-out slide transitions across 8 categories: **`WarDriver`**, **`WiFi`**, **`Bluetooth`**, **`Portals`**, **`LoRa RNS`**, **`MAC Lookup`**, **`Macros`**, and **`System`**, plus an inverted toast overlay banner and live telemetry overview screen.
+- **Bidirectional Heltec OLED <-> Android Sync (`@FH:UI:` / `fh ui ...`)**:
+  - PRG button navigation on Heltec immediately animates the Android app's **Live OLED Mirror Strip** and switches the Android app to the matching tab/category (including starting/stopping Phone-GPS Wardrive from Heltec).
+  - Changes made in Android (tab/category switches, Announce, Radio save, Phone-Only/Auto-Pull/GPS toggles, Portal selection/start/stop, Protected IoT MAC toggles) immediately slide or flash a live toast on the Heltec OLED.
+- **Local OUI Vendor/Model Database & Protected IoT Sensor Guardrail (`oui_db.h` / `oui_db.cpp`)**:
+  - ~140 curated IEEE OUI entries in `PROGMEM` (drones, Flock/surveillance/trackers, IoT sensors, networking gear) plus LittleFS `/oui_db.csv` for exact 6-byte MAC or 3-byte OUI overrides (editable inline or bulk-uploaded from Android over BLE).
+  - Persistent `/protected_macs.txt` guardrail marks owned IoT sensors `[PROTECTED]` across both OLED and Android and blocks active disruption frames targeting protected MACs or APs hosting them.
+- **Conflict-Free Captive Portal & `/portals/` Directory (`fh_portal_sync.cpp`, `EvilPortal.cpp`, `SDInterface.cpp`)**:
+  - Dedicated LittleFS `/portals/` directory (seeded with a benign `/portals/lab_status.html` connectivity check — zero login fields). Upload custom `.html` pages from Android via chunked base64 BLE upload (`fh put_begin`/`put_data`/`put_end`), and select or start/stop from either OLED or Android.
+  - Automatic Wi-Fi mode handoff stops active Wi-Fi scans, CSI Motion, Recon, and Reticulum Wi-Fi UDP before starting SoftAP, and calls `WiFi.mode(WIFI_OFF)` on teardown so subsequent scans never collide.
+- **Full Marauder Engine (`MARAUDER_HELTEC_BLE`)**: Wi-Fi AP/station scanning, passive beacon/probe/raw/deauth/PMKID/SAE/Pwnagotchi/PineScan/MultiSSID sniffing, MAC tracking, FAA RemoteID drone receiver, Wi-Fi CSI Motion Monitor (`csimotion`), Foxhunt RSSI tracking (`foxhunt`), Recon Mission (`recon`), target lists, geofences, and full CLI.
+- **Bluetooth & Surveillance Detection with Auto-Resume (`HAS_BT` + `HAS_NIMBLE_2`)**: `sniffbt -t flock`, `airtag`, `flipper`, `meta`, `ibeacon`, `sniffskim`, `remoteid scan`, and `recon ble` cleanly pause phone BLE, buffer detections in an 8 KB RAM ring buffer, and auto-resume BLE after `fh bt_timer` seconds (or `--dur <sec>`, or holding PRG 5 s).
+- **Reticulum 915 MHz US LoRa (`net.h` / `net.cpp`)**: `microReticulum` + `RadioLib` on SX1262 + KCT8103L FEM (902–928 MHz US ISM band, default 915.0 MHz, BW 125 kHz, SF 8, CR 5, 2 dBm) plus optional Wi-Fi STA UDP bridging that yields automatically during Wi-Fi tools.
+- **Internal 16 MB Flash Storage (`HAS_FLASH_SD`)**: Custom `partitions.csv` allocates `7.875 MB` to LittleFS (`spiffs` subtype) storing `/portals/*.html`, `/oui_db.csv`, `/protected_macs.txt`, `/settings.json`, microReticulum stores, and temporary high-bandwidth PCAPs.
+- **Dual Console Routing (`cli_io.h`)**: Thread-safe spinlock ring buffers (`8 KB` console, `8 KB` CTRL, `2 KB` raw CMD) mirror CLI output to BLE and USB-C CDC without Core-0 deadlocks.
 
 ---
 
@@ -48,11 +56,11 @@ Defined in `esp32_marauder_heltec/partitions.csv` (automatically picked up by `a
 
 | Name | Type | SubType | Offset | Size | Purpose |
 |---|---|---|---:|---:|---|
-| `nvs` | data | nvs | `0x9000` | 20 KB | Radio config, Reticulum identity key, macros, BT timer |
+| `nvs` | data | nvs | `0x9000` | 20 KB | Radio config, Reticulum identity key, macros, BT timer, portal defaults |
 | `otadata` | data | ota | `0xe000` | 8 KB | OTA slot metadata |
-| `app0` | app | ota_0 | `0x10000` | **4 MB** | Main firmware (Marauder + microReticulum + BLE) |
+| `app0` | app | ota_0 | `0x10000` | **4 MB** | Main firmware (Marauder + microReticulum + BLE + OLED UI) |
 | `app1` | app | ota_1 | `0x410000` | **4 MB** | Secondary OTA slot |
-| `spiffs` | data | spiffs | `0x810000` | **7.875 MB** | LittleFS (`settings.json`, captures, microReticulum stores) |
+| `spiffs` | data | spiffs | `0x810000` | **7.875 MB** | LittleFS (`/portals/`, `/oui_db.csv`, `/protected_macs.txt`, captures, RNS stores) |
 | `coredump` | data | coredump | `0xFF0000` | 64 KB | Crash diagnostics |
 
 ---
@@ -65,22 +73,23 @@ Advertising name: **`FIELDHUB`** (MTU 247)
 |---|---|---|---|
 | Service | `7f1d0001-5b7a-4c2e-9a3e-2f6c1d8a4b10` | Primary | FIELDHUB BLE service |
 | `CMD` | `7f1d0002-5b7a-4c2e-9a3e-2f6c1d8a4b10` | Write / Write NR | Newline-terminated Marauder CLI or `fh` / `@fh` control commands |
-| `CTRL` | `7f1d0003-5b7a-4c2e-9a3e-2f6c1d8a4b10` | Notify | Structured JSON lines (`@FH:STATUS:`, `@FH:NET:`, `@FH:FILES:`, `@FH:MACROS:`, `@FH:DL_META:`, `@FH:DL_DONE:`, `@FH:EVENT:`, `@FH:ACK:`, `@FH:ERR:`) |
+| `CTRL` | `7f1d0003-5b7a-4c2e-9a3e-2f6c1d8a4b10` | Notify | Structured JSON lines (`@FH:STATUS:`, `@FH:NET:`, `@FH:UI:`, `@FH:PORTALS:`, `@FH:TARGETS:`, `@FH:OUI:`, `@FH:FILES:`, `@FH:MACROS:`, `@FH:DL_META:`, `@FH:DL_DONE:`, `@FH:EVENT:`, `@FH:ACK:`, `@FH:ERR:`) |
 | `CONSOLE` | `7f1d0004-5b7a-4c2e-9a3e-2f6c1d8a4b10` | Notify | Live Marauder terminal output (mirrored to USB-C CDC) |
 | `DATA` | `7f1d0005-5b7a-4c2e-9a3e-2f6c1d8a4b10` | Notify | Binary file download chunks: `[uint32_t offset LE][<=200 bytes payload]` |
 
 Supported control commands (usable over BLE `CMD` or USB-C Serial):
 
 - `fh status` — emit full telemetry JSON (battery, GPS, heap, PSRAM, LittleFS, scan state, BT timer, Reticulum summary, Wi-Fi IP)
-- `fh net` — emit Reticulum state, node hash, radio config, discovered peers, and recent messages
-- `fh announce` — broadcast a Reticulum node announce
-- `fh send <32-hex-hash> <text>` — send an encrypted Reticulum message with delivery receipt
-- `fh radio <0|1> <freq> <bw> <sf> <cr> <pwr> [udp:0|1]` — validate, persist to NVS, and reboot to apply radio config
+- `fh net` / `fh announce` / `fh send <32-hex> <text>` / `fh radio <0|1> <freq> <bw> <sf> <cr> <pwr> [udp:0|1]` — Reticulum 915 MHz LoRa control (mirrored to OLED toasts)
+- `fh ui sync` / `fh ui nav <catId> [subIdx]` / `fh ui step <-1|1>` / `fh ui select` / `fh ui back` / `fh ui toast <text>` / `fh ui wd <0|1>` — bidirectional Heltec OLED <-> Android carousel sync & remote control
+- `fh portals` / `fh portal_sel <file.html>` / `fh portal_ap <ssid>` / `fh portal_start [ssid]` / `fh portal_stop` / `fh portal_rm <file.html>` — conflict-free `/portals/` HTML manager & SoftAP control
+- `fh targets` / `fh oui <mac>` / `fh oui_add <macOrOui>|<vendor>|<model>|<cat>` / `fh protect <mac> <0|1> [label]` — OUI vendor/model lookup, custom model persistence (`/oui_db.csv`), and Protected IoT Sensor Guardrail (`/protected_macs.txt`)
+- `fh put_begin <path>` / `fh put_data <base64>` / `fh put_end` / `fh put_abort` — chunked BLE upload restricted safely to `/portals/*.html`, `/oui_db.csv`, and `/protected_macs.txt`
 - `fh files` / `fh dl <path>` / `fh dl_cancel` / `fh rm <path>` — browse, CRC32-stream, cancel, or delete LittleFS capture files
 - `fh macros` / `fh macro_set <0-5> <name>|<cmds with \n>` / `fh macro_run <0-5>` — manage and execute NVS macros
 - `fh bt_timer <0-3600>` — set default BT scan auto-stop timeout in seconds (`0` = manual PRG 5 s hold)
-- `fh wifi_join <ssid>|<pass>` / `fh wifi_off` — optional Wi-Fi STA connection for Reticulum UDP
-- `fh stop` — abort macros/downloads and issue `stopscan`
+- `fh wifi_join <ssid>|<pass>` / `fh wifi_off` — optional Wi-Fi STA connection for Reticulum UDP (cleanly stops any running portal first)
+- `fh stop` — abort macros/downloads/uploads, stop Recon/CSI/Portal/scans, and resume phone BLE
 
 ---
 
@@ -139,20 +148,21 @@ esptool --chip esp32s3 --baud 921600 write_flash 0x0 heltec-ble/build/FIELDHUB_H
   (On Linux/macOS: `./gradlew assembleDebug`.)
   The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-### App Tabs
+### App Tabs & Live OLED Mirror
 
-1. **Console**: Phone-GPS Wardriving quick-start banner (with live logged-AP and GPS accuracy counters), live Marauder terminal, categorized Wi-Fi / BT / Info quick-scan chips, BT auto-resume timer picker, 6 editable NVS macros (tap to run, long-press to edit), and raw command input.
-2. **LoRa RNS**: Reticulum node status & copyable hash, Announce button, tap-to-select peer list, messaging with delivery receipts, and 915 MHz US band SX1262 + KCT8103L radio settings form.
-3. **Captures**: **Phone-local storage primary** — lists all locally logged WiGLE 1.4 wardrive `.csv` files, timestamped network scan `.log` files, and pulled `.pcap` captures (also exported to `Downloads/FIELDHUB/`) with View, Share, and Delete. Routine scans keep Heltec `SavePCAP` disabled so Heltec flash is unused; high-bandwidth packet captures (`sniffraw`, `sniffpmkid`, `sniffdeauth`, `sniffpwn`, `sniffsae`) temporarily use Heltec's RAM buffer and auto-pull + wipe on `STOP`.
-4. **System / GPS**: **Phone GPS primary** (1 Hz `LocationManager` + `GnssStatus` + location foreground service so wardriving keeps logging with the screen off — no external GPS module required on Heltec), Copy Coords, Open in Maps, Heltec hardware telemetry (battery %, mV, heap, PSRAM, uptime, optional external GNSS), and optional Wi-Fi STA join/off for Reticulum UDP.
+- **Live OLED Mirror Strip (top of screen)**: Always mirrors the Heltec's active icon + label with matching right-to-left slide animations and `<` / `OK` / `>` / `↩` remote controls. Navigating with the Heltec PRG button automatically switches the Android tab/category to match.
+1. **Console**: Animated right-to-left icon+word Category Carousel (**`WarDriver`**, **`WiFi`**, **`Bluetooth`**, **`Portals`**, **`MACs`**, **`Macros`**) — Phone-GPS Wardriving controls, passive Wi-Fi & BT/Flock/RemoteID tools, `/portals/` HTML selector & phone-to-Heltec `.html` uploader, local Heltec OUI/Model lookup + GitHub CSV importer + **Protected IoT MAC** toggles, 6 editable NVS macros, live monospace console, and raw CLI input.
+2. **LoRa RNS**: Reticulum node status & copyable hash, Announce (flashes toast on Heltec OLED), tap-to-select peer list, messaging with delivery receipts, and 915 MHz US band SX1262 + KCT8103L radio settings form.
+3. **Captures**: **Phone-local storage primary** — lists all locally logged WiGLE 1.4 wardrive `.csv` files, timestamped network scan `.log` files, and pulled `.pcap` captures (also exported to `Downloads/FIELDHUB/`) with View, Share, and Delete. Routine scans keep Heltec `SavePCAP` disabled; high-bandwidth packet captures auto-pull + wipe on `STOP`.
+4. **System / GPS**: **Phone GPS primary** (1 Hz `LocationManager` + `GnssStatus` + location foreground service), Copy Coords, Open in Maps, Heltec hardware telemetry (battery %, mV, heap, PSRAM, uptime, optional external GNSS), and optional Wi-Fi STA join/off for Reticulum UDP.
 
 ---
 
 ## Hardware Bring-Up Checklist
 
-1. **Flash & Boot**: Flash `FIELDHUB_Heltec_merged_0x0.bin` at `0x0`. Confirm the 5-line OLED dashboard appears (`BLE: ready`, battery %, GPS status, `RNS off`) and USB-C CDC prints boot diagnostics at `115200` baud.
-2. **BLE Link**: Install and open the Android app, grant Nearby Devices permissions, and confirm `BLE OK` turns green with live status bar telemetry. The app automatically sets `SavePCAP disable` on Heltec so routine scans log only on the phone.
-3. **Phone-GPS Wardriving**: Tap **Start Wardrive (Phone GPS)** on the Console or System/GPS tab (grant Fine Location when prompted). Verify AP beacons stream into a local WiGLE 1.4 `.csv` with live phone GPS coordinates, press `STOP`, and confirm the deduplicated `.csv` appears in **Captures** and `Downloads/FIELDHUB/`.
-4. **Packet Capture Auto-Pull**: Run `sniffpmkid` or `sniffraw`, then press `STOP`. Confirm the app pulls the temporary `.pcap` from Heltec over BLE with CRC32 verification, saves it locally + `Downloads/FIELDHUB/`, and wipes the temp file from Heltec.
-5. **BT Auto-Resume**: Tap `sniffbt -t 30` (or `sniffairtag`). Confirm the phone shows `BT Scan`, waits ~30 s while the Heltec scans, and automatically reconnects when the timer expires (or immediately when holding PRG for 5 s).
-6. **915 MHz LoRa Reticulum**: **Attach the 915 MHz antenna first**, enable LoRa on the **LoRa RNS** tab, save & reboot, and test Announce + two-way messaging against a second node or `tools/rns_peer.py --lora`.
+1. **Flash & Boot**: Flash `FIELDHUB_Heltec_merged_0x0.bin` at `0x0`. Confirm the animated icon OLED carousel appears (`WarDriver`, `WiFi`, `Bluetooth`, `Portals`, `LoRa RNS`, `MAC Lookup`, `Macros`, `System`) and USB-C CDC prints boot diagnostics at `115200` baud.
+2. **BLE Link & Bidirectional Sync**: Install and open the Android app, grant Nearby Devices permissions, and confirm `BLE OK` turns green. Tap the Heltec **PRG** button and confirm the Android **Live OLED Mirror Strip** slides right-to-left and switches categories/tabs in lockstep; tap categories or **Announce** in Android and confirm the Heltec OLED updates immediately.
+3. **Phone-GPS Wardriving**: Start **Phone GPS WD** from either Android (`WarDriver` category) or directly from the Heltec PRG button (`WarDriver -> Phone GPS WD`). Verify AP beacons stream into a local WiGLE 1.4 `.csv`, press `STOP`, and confirm the file appears in **Captures** and `Downloads/FIELDHUB/`.
+4. **Local OUI Lookup & Protected IoT Guardrail**: Run `scanall` + `stopscan`, open the **MACs** category, tap **Refresh**, inspect resolved Vendor/Model entries, and toggle **Protect IoT** on your own IoT sensors (or import a GitHub OUI CSV via **Import OUI CSV**). Confirm `[PROT]` appears on both Heltec OLED (`MAC Lookup`) and Android.
+5. **Conflict-Free `/portals/` Workflow**: Open **Portals**, select `/portals/lab_status.html` (or upload your own `.html` from phone), set an authorized lab AP SSID, tap **Start Portal**, verify connectivity, tap **Stop Portal**, and immediately run `scanall` to confirm zero Wi-Fi conflicts.
+6. **BT Auto-Resume & 915 MHz LoRa**: Test `sniffbt -t flock --dur 30` for BLE auto-pause/auto-resume. **Attach a 915 MHz antenna first** before enabling LoRa on **LoRa RNS**.
