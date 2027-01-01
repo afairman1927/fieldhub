@@ -414,6 +414,25 @@ public final class LocalCaptureLogger {
         return 0;
     }
 
+    /** Save a post-scan Last-10 JSON snapshot to phone-local storage + Downloads/FIELDHUB. */
+    public synchronized File saveScanResultsJson(String rawJson) {
+        if (rawJson == null || rawJson.trim().isEmpty()) return null;
+        String pretty = rawJson.trim();
+        try {
+            pretty = new org.json.JSONObject(pretty).toString(2);
+        } catch (Exception ignored) {}
+        String name = "scan_results_" + fileTsFmt.format(new Date()) + ".json";
+        File out = new File(storageDir, name);
+        try (FileOutputStream fos = new FileOutputStream(out)) {
+            fos.write(pretty.getBytes(StandardCharsets.UTF_8));
+            fos.flush();
+            exportToDownloads(out, "application/json");
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Save a PCAP or capture pulled from Heltec's temp buffer into phone-local storage + Downloads. */
     public synchronized File savePulledCapture(String remotePath, byte[] data) {
         String baseName = remotePath;
@@ -451,6 +470,7 @@ public final class LocalCaptureLogger {
             lf.lastModifiedMs = f.lastModified();
             String low = lf.name.toLowerCase(Locale.US);
             if (low.endsWith(".csv") || low.startsWith("wardrive_")) lf.kind = "wardrive";
+            else if (low.endsWith(".json")) lf.kind = "json";
             else if (low.endsWith(".pcap")) lf.kind = "pcap";
             else if (low.endsWith(".kml") || low.endsWith(".gpx") || low.endsWith(".zip")) lf.kind = "export";
             else if (low.startsWith("scan_can") || low.startsWith("can_")) lf.kind = "can";
@@ -476,6 +496,10 @@ public final class LocalCaptureLogger {
         if (wardriveFile != null && target.getAbsolutePath().equals(wardriveFile.getAbsolutePath())) return false;
         if (scanLogFile != null && target.getAbsolutePath().equals(scanLogFile.getAbsolutePath())) return false;
         return target.delete();
+    }
+
+    public String readFullText(String absPath) {
+        return readPreview(absPath, 256 * 1024);
     }
 
     public String readPreview(String absPath, int maxBytes) {

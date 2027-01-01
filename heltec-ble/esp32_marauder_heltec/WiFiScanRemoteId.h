@@ -257,17 +257,35 @@ void WiFiScan::RunRemoteIdScan(uint8_t scan_mode, uint16_t color) {
     #endif
   #endif
 
-  esp_wifi_init(&cfg2);
-  #ifdef HAS_IDF_3
-    esp_wifi_set_country(&country);
-    esp_event_loop_create_default();
-  #endif
-  setWiFiMode(WIFI_MODE_NULL, remoteIdWifiCallback);
-  changeChannel(6);
-  wifi_initialized = true;
-  Serial.println("RID scheduler: NAN dwell CH6/CH149 when supported; beacon sweep constrained by configured radio plan");
+  #ifdef MARAUDER_HELTEC_BLE
+    extern bool fhWifiBridgeActive();
+    setupRemoteIdBle();
+    if (!fhWifiBridgeActive()) {
+      esp_wifi_init(&cfg2);
+      #ifdef HAS_IDF_3
+        esp_wifi_set_country(&country);
+        esp_event_loop_create_default();
+      #endif
+      setWiFiMode(WIFI_MODE_NULL, remoteIdWifiCallback);
+      changeChannel(6);
+      wifi_initialized = true;
+      Serial.println("RID scheduler: NAN dwell CH6/CH149 when supported; beacon sweep constrained by configured radio plan");
+    } else {
+      Serial.println("RID BLE-only active while SoftAP Wi-Fi bridge owns Wi-Fi");
+    }
+  #else
+    esp_wifi_init(&cfg2);
+    #ifdef HAS_IDF_3
+      esp_wifi_set_country(&country);
+      esp_event_loop_create_default();
+    #endif
+    setWiFiMode(WIFI_MODE_NULL, remoteIdWifiCallback);
+    changeChannel(6);
+    wifi_initialized = true;
+    Serial.println("RID scheduler: NAN dwell CH6/CH149 when supported; beacon sweep constrained by configured radio plan");
 
-  setupRemoteIdBle();
+    setupRemoteIdBle();
+  #endif
 
   setLEDMode(MODE_SNIFF);
   initTime = millis();

@@ -252,13 +252,18 @@ void Reticulum::loop() {
 		RNG.loop();
     }
     catch (const std::bad_alloc&) {
-		ERROR("Reticulum::loop: bad_alloc - OUT OF MEMORY");
-		// Critical OOM, restarting
+		static uint8_t oomStreak = 0;
+		oomStreak++;
+		ERROR("Reticulum::loop: bad_alloc - LOW MEMORY (streak)");
+		if (oomStreak >= 5) {
 #if defined(ESP32)
-		ESP.restart();
+			ESP.restart();
 #elif defined(ARDUINO_ARCH_NRF52) || defined(ARDUINO_NRF52_ADAFRUIT)
-		NVIC_SystemReset();
+			NVIC_SystemReset();
 #endif
+		}
+		delay(250);
+		return;
     }
     catch (const std::exception& e) {
 		ERRORF("Reticulum::loop: %s", e.what());

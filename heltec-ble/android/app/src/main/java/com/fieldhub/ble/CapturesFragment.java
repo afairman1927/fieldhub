@@ -24,6 +24,8 @@ import androidx.fragment.app.Fragment;
 
 import com.google.android.material.button.MaterialButton;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -259,10 +261,11 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
             row.setLayoutParams(rlp);
 
             String tag = "wardrive".equals(lf.kind) ? "[WARDRIVE CSV] "
+                    : "json".equals(lf.kind) ? "[SCAN JSON] "
                     : "pcap".equals(lf.kind) ? "[PCAP] "
                     : "export".equals(lf.kind) ? "[MAP/ZIP] "
                     : "can".equals(lf.kind) ? "[CAN LOG] " : "[SCAN LOG] ";
-            int tagColor = "wardrive".equals(lf.kind) ? R.color.fh_green
+            int tagColor = ("wardrive".equals(lf.kind) || "json".equals(lf.kind)) ? R.color.fh_green
                     : ("pcap".equals(lf.kind) || "can".equals(lf.kind)) ? R.color.fh_amber : R.color.fh_primary;
 
             TextView tvName = new TextView(ctx);
@@ -292,6 +295,12 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
                 btns.addView(btnMap);
             }
 
+            if ("json".equals(lf.kind)) {
+                MaterialButton btnInspect = smallActionBtn(ctx, "Inspect", R.color.fh_green);
+                btnInspect.setOnClickListener(v -> inspectScanJsonFile(lf));
+                btns.addView(btnInspect);
+            }
+
             if (!"pcap".equals(lf.kind) && !lf.name.toLowerCase(Locale.US).endsWith(".zip")) {
                 MaterialButton btnView = smallActionBtn(ctx, "View", R.color.fh_surface);
                 btnView.setOnClickListener(v -> showPreviewDialog(lf));
@@ -305,6 +314,7 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
             MaterialButton btnDl = smallActionBtn(ctx, "Downloads", R.color.fh_primary_dark);
             btnDl.setOnClickListener(v -> {
                 String mime = "wardrive".equals(lf.kind) ? "text/csv"
+                        : "json".equals(lf.kind) ? "application/json"
                         : "pcap".equals(lf.kind) ? "application/octet-stream" : "text/plain";
                 String uri = ble.getLocalLogger().exportToDownloads(new File(lf.path), mime);
                 Toast.makeText(ctx, uri != null
@@ -406,6 +416,21 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         }
     }
 
+    private void inspectScanJsonFile(FieldhubModels.LocalLogFile lf) {
+        if (getContext() == null) return;
+        try {
+            String raw = ble.getLocalLogger().readFullText(lf.path);
+            if (raw.trim().isEmpty()) {
+                Toast.makeText(getContext(), "JSON file is empty", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            FieldhubModels.ScanResults parsed = FieldhubModels.ScanResults.fromJson(new JSONObject(raw));
+            ScanResultsDialog.show(requireContext(), ble, parsed, null);
+        } catch (Exception e) {
+            Toast.makeText(getContext(), "Invalid scan JSON: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void showPreviewDialog(FieldhubModels.LocalLogFile lf) {
         if (getContext() == null) return;
         String text = ble.getLocalLogger().readPreview(lf.path, 16384);
@@ -433,7 +458,8 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
             Uri uri = FileProvider.getUriForFile(
                     getContext(), getContext().getPackageName() + ".fileprovider", f);
             Intent intent = new Intent(Intent.ACTION_SEND);
-            intent.setType("wardrive".equals(lf.kind) ? "text/csv" : "*/*");
+            intent.setType("wardrive".equals(lf.kind) ? "text/csv"
+                    : "json".equals(lf.kind) ? "application/json" : "*/*");
             intent.putExtra(Intent.EXTRA_STREAM, uri);
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(intent, "Share " + lf.name));

@@ -38,11 +38,17 @@ public final class WifiBridgeTransport {
     private final ExecutorService ioExec = Executors.newCachedThreadPool();
 
     private ConnectivityManager.NetworkCallback netCallback;
+    private Runnable pendingRequestTask;
     private volatile Socket socket;
     private volatile OutputStream outStream;
     private volatile boolean active = false;
     private volatile boolean connected = false;
     private String currentSsid = "";
+    private String targetPass = "";
+    private String targetIp = "192.168.4.1";
+    private int targetPort = 7337;
+    private int retryCount = 0;
+    private long attemptStartedMs = 0;
 
     public WifiBridgeTransport(Context ctx, Callback callback) {
         this.appContext = ctx.getApplicationContext();
@@ -58,16 +64,43 @@ public final class WifiBridgeTransport {
         active = true;
         connected = false;
         currentSsid = ssid != null ? ssid : "";
+        targetPass = pass != null ? pass : "";
+        targetIp = (ip != null && !ip.isEmpty()) ? ip : "192.168.4.1";
+        targetPort = port > 0 ? port : 7337;
+        retryCount = 0;
 
+        // Allow Heltec ~650ms to finish NimBLEDevice::deinit(true) and start SoftAP beaconing cleanly
+        scheduleNetworkRequest(650);
+    }
+
+    private synchronized void scheduleNetworkRequest(long delayMs) {
+        if (pendingRequestTask != null) {
+            ui.removeCallbacks(pendingRequestTask);
+            pendingRequestTask = null;
+        }
+        if (!active) return;
+        pendingRequestTask = () -> {
+            synchronized (WifiBridgeTransport.this) {
+                pendingRequestTask = null;
+                if (!active) return;
+                issueNetworkRequest();
+            }
+        };
+        ui.postDelayed(pendingRequestTask, delayMs);
+    }
+
+    private synchronized void issueNetworkRequest() {
         ConnectivityManager cm = appContext.getSystemService(ConnectivityManager.class);
         if (cm == null) {
             fail("ConnectivityManager unavailable");
             return;
         }
 
+        unregisterCallbackQuietly();
+
         WifiNetworkSpecifier.Builder spec = new WifiNetworkSpecifier.Builder().setSsid(currentSsid);
-        if (pass != null && !pass.isEmpty()) {
-            spec.setWpa2Passphrase(pass);
+        if (!targetPass.isEmpty()) {
+            spec.setWpa2Passphrase(targetPass);
         }
 
         NetworkRequest req = new NetworkRequest.Builder()
@@ -76,28 +109,40 @@ public final class WifiBridgeTransport {
                 .setNetworkSpecifier(spec.build())
                 .build();
 
-        netCallback = new ConnectivityManager.NetworkCallback() {
+        attemptStartedMs = System.currentTimeMillis();
+        final ConnectivityManager.NetworkCallback thisCb = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(@NonNull Network network) {
                 if (!active) return;
-                openTcpStream(network, ip != null && !ip.isEmpty() ? ip : "192.168.4.1", port > 0 ? port : 7337);
+                openTcpStream(network, targetIp, targetPort);
             }
 
             @Override
             public void onUnavailable() {
+                synchronized (WifiBridgeTransport.this) {
+                    if (!active || netCallback != this) return;
+                    long elapsed = System.currentTimeMillis() - attemptStartedMs;
+                    if (retryCount == 0 && elapsed < 5000) {
+                        retryCount = 1;
+                        unregisterCallbackQuietly();
+                        scheduleNetworkRequest(1100);
+                        return;
+                    }
+                }
                 fail("Heltec Wi-Fi bridge declined or timed out");
             }
 
             @Override
             public void onLost(@NonNull Network network) {
-                if (active) {
+                if (active && netCallback == this) {
                     disconnect("Heltec SoftAP Wi-Fi bridge closed");
                 }
             }
         };
+        netCallback = thisCb;
 
         try {
-            cm.requestNetwork(req, netCallback, 25000);
+            cm.requestNetwork(req, thisCb, 25000);
         } catch (Exception e) {
             fail("Wi-Fi bridge request error: " + e.getMessage());
         }
@@ -106,7 +151,7 @@ public final class WifiBridgeTransport {
     private void openTcpStream(Network network, String ip, int port) {
         ioExec.execute(() -> {
             Socket s = null;
-            for (int attempt = 0; attempt < 8 && active; attempt++) {
+            for (int attempt = 0; attempt < 10 && active; attempt++) {
                 try {
                     s = network.getSocketFactory().createSocket();
                     s.setTcpNoDelay(true);
@@ -173,12 +218,20 @@ public final class WifiBridgeTransport {
     public synchronized void disconnectSilent() {
         active = false;
         connected = false;
+        if (pendingRequestTask != null) {
+            ui.removeCallbacks(pendingRequestTask);
+            pendingRequestTask = null;
+        }
         Socket s = socket;
         socket = null;
         outStream = null;
         if (s != null) {
             try { s.close(); } catch (Exception ignored) {}
         }
+        unregisterCallbackQuietly();
+    }
+
+    private synchronized void unregisterCallbackQuietly() {
         ConnectivityManager.NetworkCallback cb = netCallback;
         netCallback = null;
         if (cb != null) {

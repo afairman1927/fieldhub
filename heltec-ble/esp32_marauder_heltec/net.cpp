@@ -276,7 +276,12 @@ static bool startStack() {
     iface.mode(RNS::Type::Interface::MODE_FULL);
     bool ok = iface.start();                // a radio fault leaves BLE/Wi-Fi working
     if (ok) RNS::Transport::register_interface(iface);
-    Lock l; lora = ok ? "on" : "failed"; bumpSeq();
+    { Lock l; lora = ok ? "on" : "failed"; bumpSeq(); }
+    ::Serial.printf("[RNS] SX1262 LoRa %.3fMHz BW%.0f SF%d CR%d %ddBm -> %s\n",
+                    cfg.freq, cfg.bw, cfg.sf, cfg.cr, cfg.power,
+                    ok ? "OK" : lastError.c_str());
+  } else {
+    ::Serial.println(F("[RNS] LoRa radio disabled in config (attach 915MHz antenna & enable in LoRa RNS)"));
   }
 
   reticulum = RNS::Reticulum();
@@ -289,9 +294,12 @@ static bool startStack() {
   static RNS::HAnnounceHandler handler(new Heard());
   RNS::Transport::register_announce_handler(handler);
 
-  Lock l;
-  myHash = inbox.hash().toHex().c_str();
-  bumpSeq();
+  {
+    Lock l;
+    myHash = inbox.hash().toHex().c_str();
+    bumpSeq();
+  }
+  ::Serial.printf("[RNS] Reticulum running — node hash: %s\n", myHash.c_str());
   return true;
 }
 
@@ -320,10 +328,17 @@ static void sendNow(const String& hex, const String& text) {
 
 static void netTask(void*) {
   try {
-    if (!startStack()) { { Lock l; state = "failed"; bumpSeq(); } vTaskDelete(nullptr); return; }
+    if (!startStack()) {
+      { Lock l; state = "failed"; bumpSeq(); }
+      ::Serial.printf("[RNS] Stack failed: %s\n", lastError.c_str());
+      vTaskDelete(nullptr);
+      return;
+    }
   } catch (const std::exception& e) {
     { Lock l; state = "failed"; lastError = e.what(); bumpSeq(); }
-    vTaskDelete(nullptr); return;
+    ::Serial.printf("[RNS] Startup exception: %s\n", e.what());
+    vTaskDelete(nullptr);
+    return;
   }
   { Lock l; state = "running"; reqAnnounce = cfg.enabled; bumpSeq(); }
   for (;;) {
@@ -339,7 +354,7 @@ static void netTask(void*) {
       if (announce) announceNow();
       if (send) sendNow(hex, text);
     } catch (const std::exception& e) { Lock l; lastError = e.what(); bumpSeq(); }
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(15));
   }
 }
 
@@ -357,7 +372,7 @@ void netBegin() {
                 p.getInt("sf", 8), p.getInt("cr", 5), p.getInt("pwr", 2), p.getBool("udp", true)};
   p.end();
   if (validCfg(c)) cfg = c;
-  xTaskCreatePinnedToCore(netTask, "rns", 24576, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(netTask, "rns", 20480, nullptr, 1, nullptr, 0);
 }
 
 void netSetWifiBusy(bool busy) { wifiBusy = busy; }

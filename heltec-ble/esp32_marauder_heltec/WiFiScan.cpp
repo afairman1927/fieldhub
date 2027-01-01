@@ -2635,11 +2635,20 @@ void WiFiScan::StartScan(uint8_t scan_mode, uint16_t color) {
           (scan_mode == BT_SCAN_ANALYZER) ||
           (scan_mode == BT_SCAN_SIMPLE) ||
           (scan_mode == BT_SCAN_SIMPLE_TWO)) {
-    if (scan_mode == BT_SCAN_FLOCK)
-      this->RunProbeScan(scan_mode, color);
+    #ifdef MARAUDER_HELTEC_BLE
+      extern bool fhWifiBridgeActive();
+      #ifdef HAS_BT
+        RunBluetoothScan(scan_mode, color);
+      #endif
+      if (scan_mode == BT_SCAN_FLOCK && !fhWifiBridgeActive())
+        this->RunProbeScan(scan_mode, color);
+    #else
+      if (scan_mode == BT_SCAN_FLOCK)
+        this->RunProbeScan(scan_mode, color);
 
-    #ifdef HAS_BT
-      RunBluetoothScan(scan_mode, color);
+      #ifdef HAS_BT
+        RunBluetoothScan(scan_mode, color);
+      #endif
     #endif
   }
   else if (scan_mode == BT_ATTACK_FINDMY_LIVE) {
@@ -12471,7 +12480,12 @@ void WiFiScan::main(uint32_t currentTime)
            (currentScanMode == REMOTE_ID_SCAN_TARGET)) {
     if (currentTime - initTime >= this->channel_hop_delay * HOP_DELAY) {
       initTime = currentTime;
-      hopRemoteIdChannel();
+      #ifdef MARAUDER_HELTEC_BLE
+        extern bool fhWifiBridgeActive();
+        if (!fhWifiBridgeActive()) hopRemoteIdChannel();
+      #else
+        hopRemoteIdChannel();
+      #endif
     }
     portENTER_CRITICAL(&remote_id_mux);
     remote_id_store.updateLifecycle(currentTime, REMOTE_ID_STALE_MS);
@@ -12526,7 +12540,12 @@ void WiFiScan::main(uint32_t currentTime)
         }
       #endif
       if (currentScanMode == BT_SCAN_FLOCK) {
-        this->channelHop();
+        #ifdef MARAUDER_HELTEC_BLE
+          extern bool fhWifiBridgeActive();
+          if (!fhWifiBridgeActive()) this->channelHop();
+        #else
+          this->channelHop();
+        #endif
       }
     }
 

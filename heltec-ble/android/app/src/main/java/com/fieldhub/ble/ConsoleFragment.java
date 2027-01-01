@@ -578,8 +578,8 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         tvBtTimer.setOnClickListener(v -> showBtTimerPicker());
         row.addView(tvBtTimer);
 
-        MaterialButton mWifiBt = smallBtn(ctx, "Continuous (WiFi Bridge)", R.color.fh_primary);
-        mWifiBt.setOnClickListener(v -> ble.sendCliCommand("sniffbt --dur 0", true));
+        MaterialButton mWifiBt = smallBtn(ctx, "Sniff BT (WiFi Bridge)", R.color.fh_primary);
+        mWifiBt.setOnClickListener(v -> ble.sendCliCommand("sniffbt", true));
         MaterialButton mSweep = smallBtn(ctx, "Macro: Flock+Tag", R.color.fh_green);
         mSweep.setOnClickListener(v -> ble.sendControl("fh macro_run 3"));
         MaterialButton mRid = smallBtn(ctx, "RemoteID", R.color.fh_surface_alt);
@@ -1329,11 +1329,11 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private void showBtTimerPicker() {
         final int[] options = {0, 20, 30, 45, 60, 120, 300};
         String[] labels = {
-                "Untimed — Auto SoftAP Wi-Fi Bridge (live until STOP)",
+                "Untimed — Auto SoftAP Wi-Fi Bridge (Default · live until STOP)",
                 "20s — BLE Countdown (auto-reconnect)",
                 "30s — BLE Countdown (auto-reconnect)",
                 "45s — BLE Countdown (auto-reconnect)",
-                "60s — BLE Countdown (default)",
+                "60s — BLE Countdown (auto-reconnect)",
                 "120s — Auto SoftAP Wi-Fi Bridge (>60s)",
                 "300s — Auto SoftAP Wi-Fi Bridge (>60s)"
         };

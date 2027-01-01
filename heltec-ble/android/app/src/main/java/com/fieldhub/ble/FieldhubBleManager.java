@@ -68,6 +68,8 @@ public final class FieldhubBleManager {
         default void onBtCountdownTick(int remainingSec) {}
         default void onOuiLookupResult(FieldhubModels.OuiLookupResult result) {}
         default void onRemoteWardriveRequested(boolean start) {}
+        default void onAuthRequired(String errorMsg) {}
+        default void onAuthUnlocked() {}
         default void onToast(String message) {}
     }
 
@@ -108,6 +110,18 @@ public final class FieldhubBleManager {
     private ConnState connState = ConnState.IDLE;
     private String connDetail = "Idle";
     private long btPauseUntilMs = 0;
+
+    // 4-digit OLED Pairing PIN authentication state + staggered sync scheduler
+    private boolean sessionAuthed = false;
+    private String sessionPin = "";
+    private String sessionBootId = "";
+    private String lastSavedScanJsonSig = "";
+    private final List<Runnable> pendingSyncTasks = new ArrayList<>();
+    private final Runnable authFallbackPing = () -> {
+        if (connState == ConnState.CONNECTED && !sessionAuthed) {
+            sendRawLine("fh ping");
+        }
+    };
 
     private final Runnable btCountdownTicker = new Runnable() {
         @Override
@@ -170,11 +184,13 @@ public final class FieldhubBleManager {
             @Override
             public void onWifiBridgeConnected(String ssid) {
                 ui.removeCallbacks(btCountdownTicker);
-                setConnState(ConnState.WIFI_BRIDGE, "WiFi BT Bridge: " + ssid + " (live)");
+                cancelPendingSyncTasks();
+                sessionAuthed = false;
+                setConnState(ConnState.WIFI_BRIDGE, "WiFi BT Bridge: " + ssid + " (verifying PIN...)");
                 appendConsole("[APP] Connected via Heltec SoftAP Wi-Fi bridge (" + ssid + ")\n");
-                sendControl("fh status");
-                sendControl("fh results");
-                sendControl("fh ui sync");
+                if (!sessionPin.isEmpty()) {
+                    wifiBridge.sendLine("fh auth " + sessionPin);
+                }
             }
 
             @Override
@@ -189,6 +205,8 @@ public final class FieldhubBleManager {
 
             @Override
             public void onWifiBridgeDisconnected(String reason) {
+                cancelPendingSyncTasks();
+                sessionAuthed = false;
                 appendConsole("[APP] " + reason + " · returning to BLE\n");
                 if (wantConnected && gatt == null) {
                     setConnState(ConnState.SCANNING, "Re-linking Heltec BLE...");
@@ -211,6 +229,64 @@ public final class FieldhubBleManager {
         return connState == ConnState.CONNECTED || connState == ConnState.WIFI_BRIDGE;
     }
 
+    public boolean isSessionAuthed() {
+        return sessionAuthed;
+    }
+
+    public void submitAuthPin(String pin) {
+        if (pin == null) return;
+        String clean = pin.trim();
+        if (clean.length() != 4) return;
+        sessionPin = clean;
+        sendRawLine("fh auth " + clean);
+    }
+
+    private void cancelPendingSyncTasks() {
+        ui.removeCallbacks(authFallbackPing);
+        for (Runnable r : pendingSyncTasks) {
+            ui.removeCallbacks(r);
+        }
+        pendingSyncTasks.clear();
+    }
+
+    private void scheduleStaggeredSync(boolean fullBleSync) {
+        cancelPendingSyncTasks();
+        List<String> cmds = new ArrayList<>();
+        if (fullBleSync) {
+            if (localLogger.isPhoneOnlyMode() && !activePacketCapture) {
+                cmds.add("RAW:settings -s SavePCAP disable");
+            }
+            cmds.add("fh status");
+            cmds.add("fh net");
+            cmds.add("fh ui sync");
+            cmds.add("fh portals");
+            cmds.add("fh macros");
+            cmds.add("fh targets");
+            cmds.add("fh results");
+            cmds.add("fh watchlist");
+            cmds.add("fh can status");
+            cmds.add("fh files");
+        } else {
+            cmds.add("fh status");
+            cmds.add("fh ui sync");
+            cmds.add("fh results");
+        }
+        long delayMs = 60L;
+        for (final String item : cmds) {
+            Runnable task = () -> {
+                if (!isLinked() || !sessionAuthed) return;
+                if (item.startsWith("RAW:")) {
+                    sendRawLine(item.substring(4));
+                } else {
+                    sendControl(item);
+                }
+            };
+            pendingSyncTasks.add(task);
+            ui.postDelayed(task, delayMs);
+            delayMs += 150L;
+        }
+    }
+
     public void addListener(Listener l) {
         listeners.addIfAbsent(l);
         l.onConnectionChanged(connState, connDetail);
@@ -230,6 +306,9 @@ public final class FieldhubBleManager {
         l.onFoxHuntUpdated(latestFoxHunt);
         l.onCanUpdated(latestCan);
         l.onWatchlistUpdated(latestWatchlist);
+        if (isLinked() && !sessionAuthed && sessionPin.isEmpty()) {
+            l.onAuthRequired("");
+        }
     }
 
     public void removeListener(Listener l) {
@@ -466,6 +545,9 @@ public final class FieldhubBleManager {
 
     public void stop() {
         wantConnected = false;
+        sessionPin = "";
+        sessionAuthed = false;
+        cancelPendingSyncTasks();
         ui.removeCallbacks(rescanRunnable);
         ui.removeCallbacks(btCountdownTicker);
         wifiBridge.disconnectSilent();
@@ -543,6 +625,8 @@ public final class FieldhubBleManager {
     };
 
     private void disconnectInternal(boolean scheduleRetry) {
+        cancelPendingSyncTasks();
+        sessionAuthed = false;
         ui.removeCallbacks(gattWatchdog);
         gattQueue.clear();
         gattBusy = false;
@@ -795,22 +879,12 @@ public final class FieldhubBleManager {
                 enableNotify(g, consoleChar);
                 enableNotify(g, dataChar);
                 enqueueGattOp(() -> {
-                    setConnState(ConnState.CONNECTED, "Connected");
-                    appendConsole("[APP] Connected to FIELDHUB\n");
+                    sessionAuthed = false;
+                    setConnState(ConnState.CONNECTED, "Connected · waiting for 4-digit PIN...");
+                    appendConsole("[APP] Connected to FIELDHUB — waiting for 4-digit OLED Pairing PIN\n");
                     finishGattOp();
-                    if (localLogger.isPhoneOnlyMode() && !activePacketCapture) {
-                        sendRawLine("settings -s SavePCAP disable");
-                    }
-                    sendControl("fh status");
-                    sendControl("fh net");
-                    sendControl("fh files");
-                    sendControl("fh macros");
-                    sendControl("fh portals");
-                    sendControl("fh targets");
-                    sendControl("fh results");
-                    sendControl("fh watchlist");
-                    sendControl("fh can status");
-                    sendControl("fh ui sync");
+                    ui.removeCallbacks(authFallbackPing);
+                    ui.postDelayed(authFallbackPing, 800);
                 });
             });
         }
@@ -903,7 +977,49 @@ public final class FieldhubBleManager {
 
     private void handleCtrlLine(String line) {
         try {
-            if (line.startsWith("@FH:STATUS:")) {
+            if (line.startsWith("@FH:AUTH_REQ:")) {
+                JSONObject o = new JSONObject(line.substring(13));
+                String boot = o.optString("boot", "");
+                String msg = o.optString("msg", "");
+                ui.removeCallbacks(authFallbackPing);
+                sessionAuthed = false;
+                if (!boot.isEmpty() && !boot.equals(sessionBootId)) {
+                    sessionBootId = boot;
+                    sessionPin = "";
+                }
+                if (!sessionPin.isEmpty()) {
+                    // Same Heltec boot session (e.g. BLE <-> SoftAP Wi-Fi bridge handoff) -> auto-auth silently
+                    sendRawLine("fh auth " + sessionPin);
+                } else {
+                    setConnState(connState, "PIN required (see Heltec OLED)");
+                    for (Listener l : listeners) l.onAuthRequired(msg);
+                }
+            } else if (line.startsWith("@FH:AUTH_OK:")) {
+                JSONObject o = new JSONObject(line.substring(12));
+                String boot = o.optString("boot", "");
+                if (!boot.isEmpty()) sessionBootId = boot;
+                ui.removeCallbacks(authFallbackPing);
+                boolean wasAuthed = sessionAuthed;
+                sessionAuthed = true;
+                if (connState == ConnState.WIFI_BRIDGE) {
+                    setConnState(ConnState.WIFI_BRIDGE, "WiFi BT Bridge: " + wifiBridge.getSsid() + " (live)");
+                } else if (connState == ConnState.CONNECTED) {
+                    setConnState(ConnState.CONNECTED, "Connected (PIN unlocked)");
+                }
+                if (!wasAuthed) {
+                    appendConsole("[APP] Pairing PIN verified — syncing telemetry\n");
+                    for (Listener l : listeners) l.onAuthUnlocked();
+                    scheduleStaggeredSync(connState == ConnState.CONNECTED);
+                }
+            } else if (line.startsWith("@FH:AUTH_ERR:")) {
+                JSONObject o = new JSONObject(line.substring(13));
+                String msg = o.optString("msg", "Invalid PIN");
+                sessionAuthed = false;
+                sessionPin = "";
+                appendConsole("[APP] Pairing PIN rejected: " + msg + "\n");
+                setConnState(connState, "PIN required: " + msg);
+                for (Listener l : listeners) l.onAuthRequired(msg);
+            } else if (line.startsWith("@FH:STATUS:")) {
                 latestStatus = FieldhubModels.DeviceStatus.fromJson(new JSONObject(line.substring(11)));
                 for (Listener l : listeners) l.onStatusUpdated(latestStatus);
             } else if (line.startsWith("@FH:NET:")) {
@@ -998,8 +1114,22 @@ public final class FieldhubBleManager {
                 latestTargets = FieldhubModels.TargetInventory.fromJson(new JSONObject(line.substring(12)));
                 for (Listener l : listeners) l.onTargetsUpdated(latestTargets);
             } else if (line.startsWith("@FH:SCAN_RESULTS:")) {
-                latestScanResults = FieldhubModels.ScanResults.fromJson(new JSONObject(line.substring(17)));
+                String rawJson = line.substring(17);
+                latestScanResults = FieldhubModels.ScanResults.fromJson(new JSONObject(rawJson));
                 for (Listener l : listeners) l.onScanResultsUpdated(latestScanResults);
+                int totalItems = latestScanResults.aps.size()
+                        + latestScanResults.stas.size()
+                        + latestScanResults.ble.size()
+                        + latestScanResults.ips.size();
+                if (totalItems > 0 && !rawJson.equals(lastSavedScanJsonSig)) {
+                    lastSavedScanJsonSig = rawJson;
+                    File saved = localLogger.saveScanResultsJson(rawJson);
+                    if (saved != null) {
+                        appendConsole("[APP] Saved last-10 scan JSON -> " + saved.getName()
+                                + " (" + totalItems + " targets)\n");
+                        refreshLocalFiles();
+                    }
+                }
             } else if (line.startsWith("@FH:FOXHUNT:")) {
                 latestFoxHunt = FieldhubModels.FoxHuntState.fromJson(new JSONObject(line.substring(12)));
                 for (Listener l : listeners) l.onFoxHuntUpdated(latestFoxHunt);

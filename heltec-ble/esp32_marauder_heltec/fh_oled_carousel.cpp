@@ -50,6 +50,8 @@ extern uint8_t fieldhubDownloadPercent();
 extern void fieldhubEmitNet();
 extern String fieldhubFocusedTarget();
 extern void fieldhubSaveStealth(bool enabled);
+extern bool fieldhubIsSessionAuthed();
+extern String fieldhubAuthPin();
 
 static constexpr int FH_OLED_SDA = 17, FH_OLED_SCL = 18, FH_OLED_RST = 21;
 static constexpr int FH_VEXT = 36;
@@ -1102,15 +1104,20 @@ static void serviceButton() {
         fhForceRedraw = true;
       }
     } else if (!held5 && !heldBack) {
-      uint32_t heldMs = now - downAt;
-      if (heldMs >= 600) {
-        fhCarouselSelect("board");
+      if (!fieldhubIsSessionAuthed()) {
+        fhCarouselShowToast("Enter PIN in APK", 1600);
+        fhForceRedraw = true;
       } else {
-        fhCarouselStep(1, "board");
+        uint32_t heldMs = now - downAt;
+        if (heldMs >= 600) {
+          fhCarouselSelect("board");
+        } else {
+          fhCarouselStep(1, "board");
+        }
       }
     }
   }
-  if (stable == LOW && !heldBack && !held5 && fhInSub && (now - downAt >= 2400)) {
+  if (stable == LOW && !heldBack && !held5 && fhInSub && fieldhubIsSessionAuthed() && (now - downAt >= 2400)) {
     heldBack = true;
     fhCarouselBack("board");
   }
@@ -1377,6 +1384,55 @@ static void drawLiveStatusScreen(uint32_t now) {
   fhOled.sendBuffer();
 }
 
+static void drawPairingLockScreen(uint32_t now) {
+  fhOled.clearBuffer();
+  fhOled.setDrawColor(1);
+  fhOled.setFont(u8g2_font_6x10_tf);
+  fhOled.drawStr(0, 9, "PAIRING LOCK");
+
+  String right = "";
+  if (cliIO.linked) right += "* ";
+  #ifdef HAS_BATTERY
+    if (battery_obj.battery_level >= 0) right += String(battery_obj.battery_level) + "%";
+  #endif
+  if (right.length()) {
+    fhOled.drawStr(128 - fhOled.getStrWidth(right.c_str()), 9, right.c_str());
+  }
+  fhOled.drawHLine(0, 11, 128);
+
+  // Large framed 4-digit pairing PIN
+  fhOled.drawRFrame(14, 16, 100, 32, 3);
+  String pin = fieldhubAuthPin();
+  String spaced = "";
+  for (size_t i = 0; i < pin.length(); i++) {
+    if (i > 0) spaced += ' ';
+    spaced += pin[i];
+  }
+  fhOled.setFont(u8g2_font_profont22_tr);
+  int pw = fhOled.getStrWidth(spaced.c_str());
+  fhOled.drawStr((128 - pw) / 2, 40, spaced.c_str());
+
+  // Footer: wrong-PIN toast or waiting prompt
+  bool showToast = (now < fhToastUntil && fhToastText.length() > 0);
+  if (showToast) {
+    fhOled.setDrawColor(1);
+    fhOled.drawBox(0, 53, 128, 11);
+    fhOled.setDrawColor(0);
+    fhOled.setFont(u8g2_font_6x10_tf);
+    String t = fhToastText.substring(0, 21);
+    int tw = fhOled.getStrWidth(t.c_str());
+    fhOled.drawStr((128 - tw) / 2, 62, t.c_str());
+    fhOled.setDrawColor(1);
+  } else {
+    fhOled.setFont(u8g2_font_5x8_tf);
+    const char* msg = cliIO.linked ? "Enter 4-digit PIN in APK" : "Waiting for APK (BLE)...";
+    int mw = fhOled.getStrWidth(msg);
+    fhOled.drawStr((128 - mw) / 2, 62, msg);
+  }
+
+  fhOled.sendBuffer();
+}
+
 static void drawCarousel() {
   if (!fhOledPresent) return;
   uint32_t now = millis();
@@ -1384,6 +1440,12 @@ static void drawCarousel() {
   // Highest priority: MAJOR 4/4 Auth Capture Alert
   if (now < fhAuthAlertUntil) {
     drawMajorAuthAlert(now);
+    return;
+  }
+
+  // Pairing Lock: sit idle showing random 4-digit auth code until APK passes it
+  if (!fieldhubIsSessionAuthed()) {
+    drawPairingLockScreen(now);
     return;
   }
 
@@ -1545,8 +1607,8 @@ void fhCarouselService() {
     }
   }
 
-  // Stealth OLED mode: power down panel once 3s idle window & alerts expire
-  if (fhStealthMode) {
+  // Stealth OLED mode: power down panel once 3s idle window & alerts expire (never while Pairing Lock PIN is shown)
+  if (fhStealthMode && fieldhubIsSessionAuthed()) {
     bool alertActive = (now < fhAuthAlertUntil) || (now < fhToastUntil);
     bool recentInput = (now - fhLastActivityMs) < FH_AUTO_STATUS_MS;
     if (!alertActive && !recentInput) {

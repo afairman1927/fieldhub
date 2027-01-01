@@ -161,13 +161,13 @@ jobs:
           Standalone **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM, 915 MHz US band) firmware and **Android Companion App**.
 
           ### Highlights
-          - **Custom `2FA -> Automation -> AUTOMATION` OLED Boot Animation & 3 s Auto-Return Live Status Screen**: Dynamic per-scanner live counters (Wi-Fi AP/STA/Beacon/Probe/Auth/Mgmt/Data, BT/Flock/AirTag/RemoteID, LAN IPs, CAN IDs/FPS, Foxhunt bar) plus a **MAJOR `4/4 AUTH CAPTURED!`** pulsing OLED + LED + Android haptic alert
-          - **Bluetooth `<= 60 s` Live Countdown & `> 60 s` / Untimed Temporary SoftAP Wi-Fi Bridge**: Timed BT scans `<= 60 s` count down live and auto-resume BLE; longer or untimed BT scans automatically spin up a temporary WPA2 SoftAP (`FIELDHUB-BT-XXXX`, `192.168.4.1:7337`) so Android stays connected live until `STOP`
-          - **Dedicated `CAN Bus` Category (Header J3 `Pin 4` TX / `Pin 6` RX)**: ESP32-S3 hardware TWAI (`125/250/500/1000 kbps`, `TWAI_MODE_LISTEN_ONLY`, read-only Mode 01 OBD-II, last-10 unique CAN IDs 5/page + filter, explicit `CANH -> XCVR -> Pin 4` / `CANL -> XCVR -> Pin 6` OLED & Android wiring card ready for CANable 2.0 / OBD-II; GNSS pins `38`/`39` untouched)
-          - **Interactive Wardrive Map Overlay (`Map` Tab) & KML / GPX Export**: Load or drop any WiGLE CSV, filter by OUI category on online OpenStreetMap/Leaflet with automatic zero-network Offline Canvas Radar fallback, see live Phone GPS, and export `.kml` (Google Earth/ATAK) or `.gpx`
-          - **Post-Scan Last-10 Paged Results (5/Page), Target Focus & CLI `Help` Browser**: Page recent SSID/MAC/BLE/IP targets, lock single-target focus & console filtering, and browse full command syntax directly inside the app
-          - **Field Operations Suite**: Haptic Geiger-Counter Foxhunt RSSI gauge, 2.4 GHz 13-channel congestion chart, LittleFS Watchlist + Off-Grid 915 MHz LoRa Sentry (`@status` auto-reply), Stealth OLED Mode, Low-Battery Safe Flush watchdog, One-Tap Field Profiles, and Share Session ZIP
-          - **Full Bidirectional OLED <-> Android Carousel Sync, Local OUI DB + Protected IoT Guardrail, and Conflict-Free `/portals/` Manager**
+          - **Random 4-Digit OLED Pairing PIN Lock on Boot (Anti-Hijack Protection)**: Hardware TRNG generates a fresh 4-digit PIN on every reboot, displays a framed `PAIRING LOCK` screen on the OLED, blocks unauthorized BLE/Wi-Fi commands until unlocked via `fh auth <PIN>` (4-try 10 s lockout), and carries the authenticated session seamlessly across BLE <-> SoftAP Wi-Fi Bridge switches
+          - **Zero-Drop BLE & Wi-Fi JSON Framing + Persistent Saved `.json` Scan Snapshots**: Atomic `16 KB` `ctrlBuf` with NimBLE `notify()` retry flow control, staggered post-unlock Android sync, and automatic `scan_results_*.json` saving (+ `Downloads/FIELDHUB/`) with a one-tap **Inspect** 5/page viewer in **Captures**
+          - **Seamless Untimed-Default Bluetooth -> Zero-Reset SoftAP Wi-Fi Bridge**: BT scans now default to untimed (`fh bt_timer 0`, live SoftAP `FIELDHUB-BT-XXXX` at `192.168.4.1:7337`) with two-phase BLE-deinit-before-SoftAP DRAM handoff and zero Wi-Fi promiscuous collisions; passing `--dur <1..60>` uses a live BLE countdown timer
+          - **Reticulum 915 MHz LoRa Boot Visibility & OOM Guard**: Prints `[RNS]` SX1262 hardware init and 32-hex node hash milestones on USB-C Serial (`115200`) and guards against single-tick transient `bad_alloc` restarts
+          - **Custom `2FA -> AUTOMATION` OLED Boot Animation, 3 s Auto-Return Status Screen & MAJOR `4/4 AUTH CAPTURED!` Alert**: Dynamic per-scanner live counters plus pulsing inverted OLED + LED + Android haptic alert when all 4 EAPOL auth frames are obtained
+          - **Dedicated `CAN Bus` Category (Dormant Until Started — Header J3 `Pin 4` TX / `Pin 6` RX)**: ESP32-S3 hardware TWAI (`125/250/500/1000 kbps`, `TWAI_MODE_LISTEN_ONLY`, read-only Mode 01 OBD-II, explicit `CANH -> XCVR -> Pin 4` / `CANL -> XCVR -> Pin 6` wiring card ready for CANable 2.0; completely OFF at boot until started)
+          - **Interactive Wardrive Map Overlay (`Map` Tab) & KML / GPX Export**, Haptic Foxhunt, Watchlist + Off-Grid 915 MHz LoRa Sentry, Stealth OLED, Low-Battery Safe Flush, Local OUI DB + Protected IoT Guardrail, and Conflict-Free `/portals/` Manager
           - Complete CLI & `fh` control reference: [MARAUDER_MANUAL.md](https://github.com/__REPO__/blob/__TAG__/heltec-ble/MARAUDER_MANUAL.md)
 
           ### Quick Flash & Install
@@ -175,7 +175,7 @@ jobs:
              ```powershell
              esptool --chip esp32s3 --baud 921600 write_flash 0x0 FIELDHUB_Heltec_merged_0x0.bin
              ```
-          2. **Install Android APK**: Download `__APK__` directly on Android 12+ (API 31+) and grant Nearby Devices + Fine Location permissions.
+          2. **Install Android APK**: Download `__APK__` directly on Android 12+ (API 31+), grant Nearby Devices + Fine Location permissions, and enter the **4-digit Pairing PIN** shown on the Heltec OLED when prompted.
           3. **RF & CAN Hardware Safety**: Attach a **915 MHz LoRa antenna** before enabling LoRa TX (ships **OFF** by default). Always use a **3.3 V CAN transceiver** (`SN65HVD230`/`TJA1051T/3`) on Header J3 `Pin 4` (`TX`) and `Pin 6` (`RX`).
 
           ### SHA-256 Checksums

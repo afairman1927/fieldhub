@@ -28,14 +28,14 @@ public final class FieldhubModels {
 
     public static final class DeviceStatus {
         public String hw = "Heltec V4.3";
-        public String fw = "v2.0.0-beta.1";
+        public String fw = "v2.0.1";
         public String ver = "";
         public int scanMode = 0;
         public String scan = "";
         public boolean btPaused = false;
         public boolean wifiBridge = false;
         public String wifiSsid = "";
-        public int btTimer = 60;
+        public int btTimer = 0;
         public int btRem = 0;
         public boolean stealth = false;
         public boolean canActive = false;
@@ -75,7 +75,7 @@ public final class FieldhubModels {
             s.btPaused = o.optBoolean("btPaused", false);
             s.wifiBridge = o.optBoolean("wifiBridge", false);
             s.wifiSsid = o.optString("wifiSsid", "");
-            s.btTimer = o.optInt("btTimer", 60);
+            s.btTimer = o.optInt("btTimer", 0);
             s.btRem = o.optInt("btRem", 0);
             s.stealth = o.optBoolean("stealth", false);
             s.canActive = o.optBoolean("canActive", false);

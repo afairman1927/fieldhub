@@ -44,7 +44,7 @@ extern LinkedList<IPAddress>* ipList;
 extern LinkedList<ProbeReqSsid>* probe_req_ssids;
 
 static constexpr int FH_MACRO_SLOTS = 6;
-static const char* FH_FW_VERSION = "v2.0.0-beta.2";
+static const char* FH_FW_VERSION = "v2.0.1";
 
 CliIO cliIO;
 
@@ -55,7 +55,7 @@ static String fhActiveScanName = "";
 static String fhFocusedTarget = "";
 static bool fhBleInitialized = false;
 static bool fhBleSuspended = false;
-static uint32_t fhBtDefaultTimerSec = 60;
+static uint32_t fhBtDefaultTimerSec = 0; // Default untimed -> seamless Wi-Fi bridge unless --dur <sec> given
 static int32_t fhPendingBtDurSec = -1;
 static uint32_t fhBtAutoStopAt = 0;
 static uint32_t fhLastNetSeq = 0;
@@ -63,19 +63,31 @@ static volatile bool fhJustConnected = false;
 static uint32_t fhConnectedAtMs = 0;
 static uint8_t fhLastScanMode = WIFI_SCAN_OFF;
 
-// v2.0.0 monitors: 4/4 Auth capture, Foxhunt live RSSI, Low-battery safe flush
+// Random 4-digit session pairing auth code (generated on every boot; anti-hijack lock)
+static String fhAuthPin = "0000";
+static String fhBootId = "0000";
+static volatile bool fhSessionAuthed = false;
+static volatile bool fhWifiAuthed = false;
+static uint8_t fhAuthFailCount = 0;
+static uint32_t fhAuthLockoutUntil = 0;
+static uint32_t fhLastAuthReqMs = 0;
+static uint32_t fhLastLockRejectMs = 0;
+
+// v2.0.x monitors: 4/4 Auth capture, Foxhunt live RSSI, Low-battery safe flush
 static uint32_t fhLastAuth4Count = 0;
 static bool fhLastFoxActive = false;
 static uint32_t fhLowBatSinceMs = 0;
 static bool fhLowBatFlushed = false;
 static bool fhLastWifiClient = false;
+static uint32_t fhPendingTargetsAtMs = 0;
 
 // Macro execution state
 static String fhMacroQueue;
 static uint32_t fhMacroNextAt = 0;
 
-// Raw incoming line accumulator (from BLE CMD + Wi-Fi Bridge + USB CDC)
+// Raw incoming line accumulators (wireless BLE/Wi-Fi gated by PIN; local USB CDC separate)
 static String fhPartialLine;
+static String fhUsbPartialLine;
 
 // Active binary file download state over BLE DATA characteristic
 static File fhDlFile;
@@ -88,6 +100,11 @@ static uint32_t fhDlLastChunkMs = 0;
 
 static bool fhHasTransport() {
   return (cliIO.linked && !fhBleSuspended) || fhWifiBridgeClientConnected();
+}
+
+static bool fhHasAuthedTransport() {
+  return (cliIO.linked && !fhBleSuspended && fhSessionAuthed) ||
+         (fhWifiBridgeClientConnected() && fhWifiAuthed);
 }
 
 static uint32_t crc32Update(uint32_t crc, const uint8_t* p, size_t n) {
@@ -132,14 +149,20 @@ class FhCmdCb : public NimBLECharacteristicCallbacks {
 
 class FhServerCb : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
+    cliIO.clearPendingBle();
     cliIO.linked = true;
-    fhNote = "Phone linked";
+    fhSessionAuthed = false; // Every new wireless connection must authenticate with the 4-digit PIN
+    fhNote = "PIN required";
     fhJustConnected = true;
     fhConnectedAtMs = millis();
+    fhLastAuthReqMs = 0;
   }
   void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
     cliIO.linked = false;
     fhJustConnected = false;
+    if (!fhBleSuspended) {
+      fhSessionAuthed = false;
+    }
     if (fhDlActive) {
       if (fhDlFile) fhDlFile.close();
       fhDlActive = false;
@@ -177,37 +200,30 @@ static void startBleServer() {
   cliIO.suspended = false;
 }
 
-// ---------- BT Scan Pause / Temporary SoftAP Wi-Fi Bridge / Resume Hooks ----------
+// ---------- BT Scan Pause / Zero-OOM Temporary SoftAP Wi-Fi Bridge / Resume Hooks ----------
 void fieldhubBleSuspendForBt(const char* reason) {
   if (!fhBleInitialized || fhBleSuspended) return;
 
   uint32_t effDur = (fhPendingBtDurSec >= 0) ? (uint32_t)fhPendingBtDurSec : fhBtDefaultTimerSec;
   fhPendingBtDurSec = -1;
 
+  // Default (0 = untimed) or >60s -> seamless SoftAP Wi-Fi bridge; <=60s explicit -> countdown
   bool useWifiBridge = (effDur == 0 || effDur > 60);
 
+  String apSsid, apPass, apIp;
   if (useWifiBridge) {
-    String apSsid, apPass, apIp;
-    if (fhWifiBridgeStart(apSsid, apPass, apIp)) {
-      cliIO.println("[FIELDHUB] Long/untimed BT scan -> SoftAP Wi-Fi bridge " + apSsid + " (" + apIp + ":" + String(FH_WIFI_BRIDGE_PORT) + ")");
-      String ev = "@FH:EVENT:{\"type\":\"wifi_bridge\",\"ssid\":" + jsonStr(apSsid) +
-                  ",\"pass\":" + jsonStr(apPass) +
-                  ",\"ip\":" + jsonStr(apIp) +
-                  ",\"port\":" + String(FH_WIFI_BRIDGE_PORT) +
-                  ",\"reason\":" + jsonStr(reason ? String(reason) : String("bt")) +
-                  ",\"timeout\":" + String(effDur) + "}";
-      cliIO.sendCtrlLine(ev);
-      for (int i = 0; i < 12; i++) {
-        cliIO.flush();
-        delay(20);
-      }
-      fhCarouselShowToast("WiFi BT: " + apSsid.substring(9), 2200);
-    } else {
-      useWifiBridge = false;
-    }
-  }
-
-  if (!useWifiBridge) {
+    // Phase 1: Prepare SSID/pass WITHOUT allocating Wi-Fi RAM while BLE GATT server is still alive!
+    fhWifiBridgePrepare(apSsid, apPass, apIp);
+    cliIO.println("[FIELDHUB] Switching to SoftAP Wi-Fi bridge " + apSsid + " (" + apIp + ":" + String(FH_WIFI_BRIDGE_PORT) + ")");
+    String ev = "@FH:EVENT:{\"type\":\"wifi_bridge\",\"ssid\":" + jsonStr(apSsid) +
+                ",\"pass\":" + jsonStr(apPass) +
+                ",\"ip\":" + jsonStr(apIp) +
+                ",\"port\":" + String(FH_WIFI_BRIDGE_PORT) +
+                ",\"reason\":" + jsonStr(reason ? String(reason) : String("bt")) +
+                ",\"timeout\":" + String(effDur) + "}";
+    cliIO.sendCtrlLine(ev);
+    fhCarouselShowToast("WiFi BT: " + apSsid.substring(9), 2200);
+  } else {
     uint32_t cdSec = (effDur > 0 && effDur <= 60) ? effDur : 60;
     effDur = cdSec;
     cliIO.println("[FIELDHUB] Pausing phone BLE for " + String(reason ? reason : "BT scan") +
@@ -216,12 +232,16 @@ void fieldhubBleSuspendForBt(const char* reason) {
                 jsonStr(reason ? String(reason) : String("bt")) +
                 ",\"timeout\":" + String(cdSec) + "}";
     cliIO.sendCtrlLine(ev);
-    for (int i = 0; i < 8; i++) {
-      cliIO.flush();
-      delay(20);
-    }
     fhCarouselShowToast("BT " + String(cdSec) + "s Countdown", 1800);
   }
+
+  // Reliably drain the CTRL event over BLE before tearing down NimBLE GATT server
+  uint32_t flushDeadline = millis() + 650;
+  while (cliIO.linked && cliIO.pendingCtrlBytes() > 0 && (int32_t)(flushDeadline - millis()) > 0) {
+    cliIO.flush();
+    delay(15);
+  }
+  delay(40);
 
   if (fhDlActive) {
     if (fhDlFile) fhDlFile.close();
@@ -235,8 +255,17 @@ void fieldhubBleSuspendForBt(const char* reason) {
   cliIO.ctrlChar = nullptr;
   cliIO.dataChar = nullptr;
 
+  // Phase 2: Free ~45 KB BLE GATT DRAM FIRST so SoftAP starts cleanly with zero OOM reset!
   NimBLEDevice::deinit(true);
-  delay(30);
+  delay(80);
+
+  fhWifiAuthed = false;
+  if (useWifiBridge) {
+    if (!fhWifiBridgeStartPrepared()) {
+      useWifiBridge = false;
+      if (effDur == 0) effDur = 60;
+    }
+  }
 
   if (effDur > 0) {
     fhBtAutoStopAt = millis() + effDur * 1000UL;
@@ -258,10 +287,11 @@ void fieldhubBleResumeAfterBt() {
     }
     fhWifiBridgeStop();
     fhLastWifiClient = false;
+    fhWifiAuthed = false;
   }
 
   fhBleSuspended = false;
-  delay(40);
+  delay(60);
   startBleServer();
   fhNote = "BLE resumed";
   fhCarouselShowToast("BLE Link Resumed", 1800);
@@ -572,6 +602,39 @@ static void handleControlCommand(const String& raw) {
 
   if (verb == "ping") {
     cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"ping\"}");
+  } else if (verb == "auth") {
+    uint32_t now = millis();
+    if (fhAuthLockoutUntil != 0 && (int32_t)(fhAuthLockoutUntil - now) > 0) {
+      uint32_t waitSec = (fhAuthLockoutUntil - now + 999UL) / 1000UL;
+      cliIO.sendCtrlLine("@FH:AUTH_ERR:{\"msg\":\"Too many tries — wait " + String(waitSec) + "s\",\"wait\":" + String(waitSec) + "}");
+      return;
+    }
+    String guess = args;
+    guess.trim();
+    if (guess == fhAuthPin) {
+      fhSessionAuthed = true;
+      if (fhWifiBridgeClientConnected()) fhWifiAuthed = true;
+      fhAuthFailCount = 0;
+      fhAuthLockoutUntil = 0;
+      fhNote = "Unlocked";
+      fhCarouselShowToast("APK Unlocked", 1600);
+      fhCarouselForceRedraw();
+      cliIO.sendCtrlLine("@FH:AUTH_OK:{\"fw\":" + jsonStr(FH_FW_VERSION) +
+                         ",\"boot\":" + jsonStr(fhBootId) + ",\"pinOk\":true}");
+      cliIO.println(F("[FIELDHUB] Wireless session authenticated via 4-digit PIN"));
+    } else {
+      fhAuthFailCount++;
+      if (fhAuthFailCount >= 4) {
+        fhAuthFailCount = 0;
+        fhAuthLockoutUntil = now + 10000UL;
+        fhCarouselShowToast("PIN Lockout 10s", 2200);
+        cliIO.sendCtrlLine("@FH:AUTH_ERR:{\"msg\":\"Wrong PIN — locked 10s\",\"wait\":10}");
+      } else {
+        uint8_t left = 4 - fhAuthFailCount;
+        fhCarouselShowToast("Bad PIN!", 1500);
+        cliIO.sendCtrlLine("@FH:AUTH_ERR:{\"msg\":\"Wrong PIN (" + String(left) + " tries left)\",\"left\":" + String(left) + "}");
+      }
+    }
   } else if (verb == "status") {
     emitStatusJson(true);
   } else if (verb == "net") {
@@ -865,7 +928,7 @@ static void handleControlCommand(const String& raw) {
     }
     fhBtDefaultTimerSec = (uint32_t)sec;
     fhPrefs.putUInt("bt_timer", fhBtDefaultTimerSec);
-    fhCarouselShowToast("BT Timer " + String(fhBtDefaultTimerSec) + "s");
+    fhCarouselShowToast(fhBtDefaultTimerSec == 0 ? String("BT: WiFi Bridge") : ("BT Timer " + String(fhBtDefaultTimerSec) + "s"));
     cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"bt_timer\",\"sec\":" + String(fhBtDefaultTimerSec) + "}");
     emitStatusJson();
   } else if (verb == "wifi_join") {
@@ -1085,8 +1148,44 @@ static void handleControlCommand(const String& raw) {
   }
 }
 
+static bool isAllowedWhileLocked(const String& line) {
+  String low = line;
+  low.trim();
+  low.toLowerCase();
+  return low == "fh ping" || low == "@fh ping" ||
+         low.startsWith("fh auth ") || low.startsWith("@fh auth ");
+}
+
+static void dispatchParsedLine(const String& line) {
+  if (line.startsWith("@fh ") || line.startsWith("@FH ") ||
+      line.startsWith("fh ") || line.startsWith("FH ")) {
+    handleControlCommand(line);
+  } else {
+    dispatchToMarauder(line);
+  }
+}
+
 static void serviceInput() {
   cliIO.pumpUsb();
+
+  // 1. Local wired USB-C CDC console (always trusted — bypasses wireless BLE/Wi-Fi pairing PIN)
+  int usbBudget = 256;
+  while (usbBudget--) {
+    int c = cliIO.popUsbByte();
+    if (c < 0) break;
+    if (c == '\r') continue;
+    if (c == '\n') {
+      String line = fhUsbPartialLine;
+      fhUsbPartialLine = "";
+      line.trim();
+      if (!line.length()) continue;
+      dispatchParsedLine(line);
+    } else if (fhUsbPartialLine.length() < 600) {
+      fhUsbPartialLine += (char)c;
+    }
+  }
+
+  // 2. Wireless BLE / SoftAP Wi-Fi Bridge input (strictly gated by 4-digit boot pairing PIN)
   int budget = 256;
   while (budget--) {
     int c = cliIO.popRawByte();
@@ -1097,12 +1196,17 @@ static void serviceInput() {
       fhPartialLine = "";
       line.trim();
       if (!line.length()) continue;
-      if (line.startsWith("@fh ") || line.startsWith("@FH ") ||
-          line.startsWith("fh ") || line.startsWith("FH ")) {
-        handleControlCommand(line);
-      } else {
-        dispatchToMarauder(line);
+      if (!fhHasAuthedTransport() && !isAllowedWhileLocked(line)) {
+        uint32_t now = millis();
+        if (now - fhLastLockRejectMs >= 750) {
+          fhLastLockRejectMs = now;
+          cliIO.sendCtrlLine("@FH:AUTH_REQ:{\"locked\":true,\"boot\":" + jsonStr(fhBootId) +
+                             ",\"fw\":" + jsonStr(FH_FW_VERSION) +
+                             ",\"msg\":\"Enter 4-digit PIN on OLED\"}");
+        }
+        continue;
       }
+      dispatchParsedLine(line);
     } else if (fhPartialLine.length() < 600) {
       fhPartialLine += (char)c;
     }
@@ -1161,6 +1265,8 @@ uint32_t fieldhubBtRemainingSec() {
 }
 String fieldhubActiveScanLabel() { return scanModeLabel(wifi_scan_obj.currentScanMode); }
 String fieldhubFocusedTarget() { return fhFocusedTarget; }
+bool fieldhubIsSessionAuthed() { return fhSessionAuthed; }
+String fieldhubAuthPin() { return fhAuthPin; }
 void fieldhubSaveStealth(bool enabled) { fhPrefs.putBool("stealth", enabled); }
 bool fieldhubIsDownloadActive() { return fhDlActive; }
 uint8_t fieldhubDownloadPercent() {
@@ -1180,8 +1286,28 @@ void fieldhubUiBegin() {
     }
   #endif
 
+  // Generate fresh random 4-digit pairing PIN + boot session ID via hardware TRNG on every boot
+  char pinBuf[8];
+  snprintf(pinBuf, sizeof(pinBuf), "%04lu", (unsigned long)(esp_random() % 10000UL));
+  fhAuthPin = String(pinBuf);
+  char bootBuf[8];
+  snprintf(bootBuf, sizeof(bootBuf), "%04lx", (unsigned long)(esp_random() & 0xFFFFUL));
+  fhBootId = String(bootBuf);
+  fhSessionAuthed = false;
+  fhWifiAuthed = false;
+  fhAuthFailCount = 0;
+  fhAuthLockoutUntil = 0;
+  cliIO.println("[FIELDHUB] Pairing Auth PIN: " + fhAuthPin + " (boot " + fhBootId + ")");
+
   fhPrefs.begin("fh-ui", false);
-  fhBtDefaultTimerSec = fhPrefs.getUInt("bt_timer", 60);
+  // One-time migration: v2.0.1 defaults BT scans to untimed (0 = seamless Wi-Fi bridge unless --dur given)
+  if (!fhPrefs.getBool("v201_bt0", false)) {
+    fhBtDefaultTimerSec = 0;
+    fhPrefs.putUInt("bt_timer", 0);
+    fhPrefs.putBool("v201_bt0", true);
+  } else {
+    fhBtDefaultTimerSec = fhPrefs.getUInt("bt_timer", 0);
+  }
   bool savedStealth = fhPrefs.getBool("stealth", false);
 
   // Seed default passive/diagnostic macros on first boot if empty
@@ -1215,7 +1341,7 @@ void fieldhubUiBegin() {
   fhCarouselBegin();
   if (savedStealth) fhCarouselSetStealth(true);
 
-  cliIO.println(String("[FIELDHUB] Ready — ") + FH_FW_VERSION + " (type 'help' or 'fh status')");
+  cliIO.println(String("[FIELDHUB] Ready — ") + FH_FW_VERSION + " | PIN " + fhAuthPin + " (type 'help' or 'fh status')");
 }
 
 static void serviceAuth4Monitor(uint32_t now) {
@@ -1247,7 +1373,7 @@ static void serviceAuth4Monitor(uint32_t now) {
     }
     fhCarouselTriggerAuthAlert(hitSsid, hitBssid, total);
     cliIO.println("[FIELDHUB] *** 4/4 AUTH HANDSHAKE OBTAINED: " + hitSsid + " (" + hitBssid + ") [#" + String(total) + "] ***");
-    if (fhHasTransport()) {
+    if (fhHasAuthedTransport()) {
       String ev = "@FH:EVENT:{\"type\":\"auth_4of4\",\"ssid\":" + jsonStr(hitSsid) +
                   ",\"bssid\":" + jsonStr(hitBssid) + ",\"total\":" + String(total) + "}";
       cliIO.sendCtrlLine(ev);
@@ -1262,7 +1388,7 @@ static void serviceFoxHuntTelemetry(uint32_t now) {
   if (active && (now - lastFoxEmit >= 250)) {
     lastFoxEmit = now;
     fhLastFoxActive = true;
-    if (fhHasTransport()) {
+    if (fhHasAuthedTransport()) {
       char mb[18];
       const uint8_t* m = wifi_scan_obj.fox_hunt_target.mac;
       snprintf(mb, sizeof(mb), "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
@@ -1278,7 +1404,7 @@ static void serviceFoxHuntTelemetry(uint32_t now) {
     }
   } else if (!active && fhLastFoxActive) {
     fhLastFoxActive = false;
-    if (fhHasTransport()) cliIO.sendCtrlLine("@FH:FOXHUNT:{\"active\":false}");
+    if (fhHasAuthedTransport()) cliIO.sendCtrlLine("@FH:FOXHUNT:{\"active\":false}");
   }
 }
 
@@ -1299,7 +1425,7 @@ static void serviceLowBatteryGuard(uint32_t now) {
         stopAllFirmwareScans();
         fhCarouselShowToast("LOW BAT SAFE FLUSH", 4000);
         cliIO.println("[FIELDHUB] Low battery (" + String(pct) + "%, " + String(mv) + "mV) — capture buffers flushed safely.");
-        if (fhHasTransport()) {
+        if (fhHasAuthedTransport()) {
           cliIO.sendCtrlLine("@FH:EVENT:{\"type\":\"low_bat\",\"pct\":" + String(pct) + ",\"mv\":" + String(mv) + "}");
         }
       }
@@ -1335,21 +1461,28 @@ void fieldhubUiService() {
     stopAllFirmwareScans();
   }
 
-  // Detect scan mode transitions (including portal start/stop) and push sync updates.
+  // Detect scan mode transitions (including portal start/stop) and push sync updates (staggered to avoid BLE bursts).
   if (wifi_scan_obj.currentScanMode != fhLastScanMode) {
     uint8_t prev = fhLastScanMode;
     fhLastScanMode = wifi_scan_obj.currentScanMode;
     fhCarouselForceRedraw();
-    if (fhHasTransport()) {
+    if (fhHasAuthedTransport()) {
       emitStatusJson();
       fhCarouselEmitUi("board");
       if (prev == WIFI_SCAN_EVIL_PORTAL || fhLastScanMode == WIFI_SCAN_EVIL_PORTAL) {
         fhPortalEmitJson();
       }
       if (fhLastScanMode == WIFI_SCAN_OFF) {
-        fhCarouselEmitTargets();
         fhCarouselEmitScanResults();
+        fhPendingTargetsAtMs = now + 450;
       }
+    }
+  }
+
+  if (fhPendingTargetsAtMs != 0 && (int32_t)(now - fhPendingTargetsAtMs) >= 0) {
+    fhPendingTargetsAtMs = 0;
+    if (fhHasAuthedTransport()) {
+      fhCarouselEmitTargets();
     }
   }
 
@@ -1358,39 +1491,39 @@ void fieldhubUiService() {
     cliIO.flush();
   }
 
-  // Push fresh state when Wi-Fi BT Bridge client first connects
+  // Require PIN auth on every new Wi-Fi SoftAP Bridge TCP client (APK auto-sends cached session PIN)
   bool wifiLinked = fhWifiBridgeClientConnected();
   if (wifiLinked && !fhLastWifiClient) {
     fhLastWifiClient = true;
-    emitStatusJson();
-    fhCarouselEmitUi("board");
-    fhCarouselEmitScanResults();
-    fhWatchlistEmitJson();
-    fhCanEmitJson();
-  } else if (!wifiLinked) {
+    fhWifiAuthed = false;
+    fhLastAuthReqMs = 0;
+  } else if (!wifiLinked && fhLastWifiClient) {
     fhLastWifiClient = false;
+    fhWifiAuthed = false;
   }
 
-  // Push fresh UI, portal, target, CAN, Watchlist, and Reticulum state on connect & interval.
-  if (fhHasTransport()) {
-    if (cliIO.linked && !fhBleSuspended && fhJustConnected && (now - fhConnectedAtMs >= 350)) {
+  // Prompt unauthenticated BLE / Wi-Fi clients for the 4-digit OLED Pairing PIN (no unauth state dump)
+  if (fhHasTransport() && !fhHasAuthedTransport()) {
+    bool bleReady = (cliIO.linked && !fhBleSuspended) && (now - fhConnectedAtMs >= 250);
+    bool wifiReady = wifiLinked;
+    if ((bleReady || wifiReady) && (fhLastAuthReqMs == 0 || (now - fhLastAuthReqMs >= 2500))) {
+      fhLastAuthReqMs = now;
+      cliIO.sendCtrlLine("@FH:AUTH_REQ:{\"locked\":true,\"boot\":" + jsonStr(fhBootId) +
+                         ",\"fw\":" + jsonStr(FH_FW_VERSION) + "}");
+    }
+  }
+
+  // Authenticated telemetry stream (APK performs staggered initial sync upon @FH:AUTH_OK)
+  if (fhHasAuthedTransport()) {
+    if (fhJustConnected) {
       fhJustConnected = false;
-      fhCarouselShowToast("Phone Linked", 1600);
-      emitStatusJson();
-      emitNetJson();
-      fhPortalEmitJson();
-      fhCarouselEmitUi("board");
-      fhCarouselEmitTargets();
-      fhCarouselEmitScanResults();
-      fhWatchlistEmitJson();
-      fhCanEmitJson();
     }
     uint32_t seq = netChangeSeq();
     if (seq != fhLastNetSeq) {
       fhLastNetSeq = seq;
       emitNetJson();
     }
-    if (now - lastStatus >= 2500) {
+    if (now - lastStatus >= 3000) {
       lastStatus = now;
       emitStatusJson();
     }

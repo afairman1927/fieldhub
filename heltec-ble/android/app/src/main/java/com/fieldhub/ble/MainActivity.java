@@ -3,14 +3,22 @@ package com.fieldhub.ble;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -31,10 +39,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * FIELDHUB v2.0.0 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
- * Hosts persistent status + STOP bar, Live Heltec OLED Mirror Strip (right-to-left
- * slide animation + remote PRG controls), BLE <-> SoftAP Wi-Fi BT bridge state,
- * haptic 4/4 Auth & Watchlist alerts, and 5 tabs: Console, Map, LoRa RNS, Captures, System.
+ * FIELDHUB v2.0.1 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
+ * Hosts persistent status + STOP bar, 4-digit OLED Pairing PIN unlock dialog,
+ * Live Heltec OLED Mirror Strip (right-to-left slide animation + remote PRG controls),
+ * BLE <-> SoftAP Wi-Fi BT bridge state, haptic 4/4 Auth & Watchlist alerts, and 5 tabs.
  */
 public class MainActivity extends AppCompatActivity implements FieldhubBleManager.Listener {
 
@@ -57,6 +65,11 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private TextView tvOledSub;
     private String lastOledRenderKey = "";
     private boolean suppressNavSync = false;
+
+    // 4-digit OLED Pairing PIN dialog state
+    private AlertDialog authPinDialog;
+    private EditText etAuthPin;
+    private TextView tvAuthPinError;
 
     private ConsoleFragment consoleFragment;
     private MapFragment mapFragment;
@@ -402,18 +415,151 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     }
 
     @Override
+    protected void onDestroy() {
+        dismissAuthDialog();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onAuthRequired(String errorMsg) {
+        if (isFinishing() || isDestroyed()) return;
+        if (authPinDialog != null && authPinDialog.isShowing()) {
+            if (tvAuthPinError != null && errorMsg != null && !errorMsg.isEmpty()) {
+                tvAuthPinError.setTextColor(ContextCompat.getColor(this, R.color.fh_red));
+                tvAuthPinError.setText(errorMsg);
+                tvAuthPinError.setVisibility(View.VISIBLE);
+                if (etAuthPin != null) {
+                    etAuthPin.setText("");
+                    etAuthPin.requestFocus();
+                }
+            }
+            return;
+        }
+
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Math.round(20 * d), Math.round(12 * d), Math.round(20 * d), Math.round(6 * d));
+
+        TextView tvHint = new TextView(this);
+        tvHint.setText("Enter the 4-digit pairing PIN displayed on the Heltec OLED screen:");
+        tvHint.setTextSize(13);
+        tvHint.setTextColor(ContextCompat.getColor(this, R.color.fh_text));
+        box.addView(tvHint);
+
+        etAuthPin = new EditText(this);
+        etAuthPin.setHint("0000");
+        etAuthPin.setGravity(Gravity.CENTER);
+        etAuthPin.setTextSize(26);
+        etAuthPin.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        etAuthPin.setLetterSpacing(0.35f);
+        etAuthPin.setInputType(InputType.TYPE_CLASS_NUMBER);
+        etAuthPin.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        etAuthPin.setFilters(new InputFilter[]{new InputFilter.LengthFilter(4)});
+        LinearLayout.LayoutParams etLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        etLp.topMargin = Math.round(12 * d);
+        etAuthPin.setLayoutParams(etLp);
+        box.addView(etAuthPin);
+
+        tvAuthPinError = new TextView(this);
+        tvAuthPinError.setTextColor(ContextCompat.getColor(this, R.color.fh_red));
+        tvAuthPinError.setTextSize(12);
+        tvAuthPinError.setGravity(Gravity.CENTER);
+        tvAuthPinError.setPadding(0, Math.round(6 * d), 0, 0);
+        if (errorMsg != null && !errorMsg.isEmpty()) {
+            tvAuthPinError.setText(errorMsg);
+            tvAuthPinError.setVisibility(View.VISIBLE);
+        } else {
+            tvAuthPinError.setVisibility(View.GONE);
+        }
+        box.addView(tvAuthPinError);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("FIELDHUB Pairing Lock")
+                .setView(box)
+                .setCancelable(false)
+                .setPositiveButton("Unlock", null)
+                .setNegativeButton("Disconnect", (dg, w) -> {
+                    ble.stop();
+                    dismissAuthDialog();
+                })
+                .create();
+
+        Runnable submitPin = () -> {
+            String pin = etAuthPin.getText() != null ? etAuthPin.getText().toString().trim() : "";
+            if (pin.length() != 4) {
+                tvAuthPinError.setText("Enter all 4 digits shown on the Heltec OLED");
+                tvAuthPinError.setVisibility(View.VISIBLE);
+                return;
+            }
+            tvAuthPinError.setText("Verifying PIN...");
+            tvAuthPinError.setTextColor(ContextCompat.getColor(this, R.color.fh_amber));
+            tvAuthPinError.setVisibility(View.VISIBLE);
+            ble.submitAuthPin(pin);
+        };
+
+        etAuthPin.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                submitPin.run();
+                return true;
+            }
+            return false;
+        });
+
+        dialog.setOnShowListener(dIf -> {
+            Button btnOk = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (btnOk != null) {
+                btnOk.setOnClickListener(v -> {
+                    tvAuthPinError.setTextColor(ContextCompat.getColor(this, R.color.fh_red));
+                    submitPin.run();
+                });
+            }
+            etAuthPin.requestFocus();
+        });
+
+        authPinDialog = dialog;
+        dialog.show();
+    }
+
+    @Override
+    public void onAuthUnlocked() {
+        dismissAuthDialog();
+        Toast.makeText(this, "FIELDHUB unlocked", Toast.LENGTH_SHORT).show();
+    }
+
+    private void dismissAuthDialog() {
+        if (authPinDialog != null) {
+            try {
+                if (authPinDialog.isShowing()) authPinDialog.dismiss();
+            } catch (Exception ignored) {}
+            authPinDialog = null;
+        }
+        etAuthPin = null;
+        tvAuthPinError = null;
+    }
+
+    @Override
     public void onConnectionChanged(FieldhubBleManager.ConnState state, String detail) {
+        if (state != FieldhubBleManager.ConnState.CONNECTED && state != FieldhubBleManager.ConnState.WIFI_BRIDGE) {
+            dismissAuthDialog();
+        }
         int color;
         String badge;
         switch (state) {
             case CONNECTED:
-                badge = "BLE OK";
-                color = R.color.fh_green;
+                if (ble.isSessionAuthed()) {
+                    badge = "BLE OK";
+                    color = R.color.fh_green;
+                } else {
+                    badge = "LOCKED";
+                    color = R.color.fh_amber;
+                }
                 btnReconnect.setText("Re-link");
                 break;
             case WIFI_BRIDGE:
-                badge = "WiFi BT";
-                color = R.color.fh_green;
+                badge = ble.isSessionAuthed() ? "WiFi BT" : "WiFi PIN";
+                color = ble.isSessionAuthed() ? R.color.fh_green : R.color.fh_amber;
                 btnReconnect.setText("BLE");
                 break;
             case BT_PAUSED:
@@ -436,7 +582,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         }
         tvConnBadge.setText(badge);
         tvConnBadge.setTextColor(ContextCompat.getColor(this, color));
-        if (!ble.isLinked()) {
+        if (!ble.isLinked() || !ble.isSessionAuthed()) {
             tvSubStatus.setText(detail);
         } else {
             renderSubStatus();

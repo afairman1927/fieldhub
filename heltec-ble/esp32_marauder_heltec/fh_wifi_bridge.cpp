@@ -4,6 +4,7 @@
 #include "WiFiScan.h"
 
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include <esp_system.h>
 
 extern WiFiScan wifi_scan_obj;
@@ -11,10 +12,11 @@ extern WiFiScan wifi_scan_obj;
 static WiFiServer fhBridgeServer(FH_WIFI_BRIDGE_PORT);
 static WiFiClient fhBridgeClient;
 static bool fhBridgeRunning = false;
+static bool fhBridgePrepared = false;
 static String fhBridgeSsid = "";
 static String fhBridgePass = "";
 
-static String randomPass8() {
+static String randomPass10() {
   static const char alphabet[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   String s;
   s.reserve(10);
@@ -24,32 +26,42 @@ static String randomPass8() {
   return s;
 }
 
-bool fhWifiBridgeStart(String& outSsid, String& outPass, String& outIp) {
-  if (fhBridgeRunning) {
-    outSsid = fhBridgeSsid;
-    outPass = fhBridgePass;
-    outIp = WiFi.softAPIP().toString();
-    return true;
+void fhWifiBridgePrepare(String& outSsid, String& outPass, String& outIp) {
+  if (!fhBridgeRunning && !fhBridgePrepared) {
+    uint16_t suffix = (uint16_t)(esp_random() & 0xFFFF);
+    char ssidBuf[24];
+    snprintf(ssidBuf, sizeof(ssidBuf), "FIELDHUB-BT-%04X", (unsigned)suffix);
+    fhBridgeSsid = String(ssidBuf);
+    fhBridgePass = randomPass10();
+    fhBridgePrepared = true;
+  }
+  outSsid = fhBridgeSsid;
+  outPass = fhBridgePass;
+  outIp = "192.168.4.1";
+}
+
+bool fhWifiBridgeStartPrepared() {
+  if (fhBridgeRunning) return true;
+  if (!fhBridgePrepared || !fhBridgeSsid.length()) {
+    String s, p, ip;
+    fhWifiBridgePrepare(s, p, ip);
   }
 
-  // Stop any conflicting Wi-Fi portal/STA cleanly before spinning up temporary bridge AP
+  // Ensure no conflicting portal, promiscuous sniffer, or STA mode holds Wi-Fi
   fhPortalStop();
+  esp_wifi_set_promiscuous(false);
   WiFi.disconnect(true, false);
-  delay(20);
-
-  uint16_t suffix = (uint16_t)(esp_random() & 0xFFFF);
-  char ssidBuf[24];
-  snprintf(ssidBuf, sizeof(ssidBuf), "FIELDHUB-BT-%04X", (unsigned)suffix);
-  fhBridgeSsid = String(ssidBuf);
-  fhBridgePass = randomPass8();
+  delay(30);
 
   WiFi.mode(WIFI_AP);
-  delay(30);
+  delay(50);
   bool ok = WiFi.softAP(fhBridgeSsid.c_str(), fhBridgePass.c_str(), 6, 0, 2);
   if (!ok) {
     WiFi.mode(WIFI_OFF);
+    fhBridgePrepared = false;
     fhBridgeSsid = "";
     fhBridgePass = "";
+    cliIO.println(F("[FIELDHUB] SoftAP Wi-Fi Bridge failed to start"));
     return false;
   }
 
@@ -57,15 +69,23 @@ bool fhWifiBridgeStart(String& outSsid, String& outPass, String& outIp) {
   fhBridgeServer.begin();
   fhBridgeServer.setNoDelay(true);
   fhBridgeRunning = true;
+  fhBridgePrepared = false;
+  cliIO.println("[FIELDHUB] SoftAP Wi-Fi Bridge UP: " + fhBridgeSsid + " (" +
+                WiFi.softAPIP().toString() + ":" + String(FH_WIFI_BRIDGE_PORT) +
+                ") heap=" + String(ESP.getFreeHeap()));
+  return true;
+}
 
-  outSsid = fhBridgeSsid;
-  outPass = fhBridgePass;
-  outIp = WiFi.softAPIP().toString();
-  if (!outIp.length() || outIp == "0.0.0.0") outIp = "192.168.4.1";
+bool fhWifiBridgeStart(String& outSsid, String& outPass, String& outIp) {
+  fhWifiBridgePrepare(outSsid, outPass, outIp);
+  if (!fhWifiBridgeStartPrepared()) return false;
+  String ip = WiFi.softAPIP().toString();
+  if (ip.length() && ip != "0.0.0.0") outIp = ip;
   return true;
 }
 
 void fhWifiBridgeStop() {
+  fhBridgePrepared = false;
   if (!fhBridgeRunning) return;
   if (fhBridgeClient && fhBridgeClient.connected()) {
     fhBridgeClient.flush();
@@ -91,7 +111,6 @@ void fhWifiBridgeService() {
       }
       fhBridgeClient = incoming;
       fhBridgeClient.setNoDelay(true);
-      // Announce immediate connection on TCP bridge
       String hello = "@FH:EVENT:{\"type\":\"wifi_bridge_ready\",\"ssid\":\"" + fhBridgeSsid + "\"}\n";
       fhBridgeClient.write((const uint8_t*)hello.c_str(), hello.length());
     }
