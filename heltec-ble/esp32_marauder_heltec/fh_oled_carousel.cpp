@@ -121,6 +121,7 @@ static uint32_t fhLastActivityMs = 0;
 static bool fhPhoneWdActive = false;
 static bool fhStealthMode = false;
 static bool fhPowerSaved = false;
+static bool fhOledPresent = false;
 static uint32_t fhUiSeq = 0;
 
 // Slide animation state (dir = +1 slides right-to-left; dir = -1 slides left-to-right)
@@ -306,6 +307,8 @@ static void playBootAnimation() {
   fhOled.sendBuffer();
   delay(2000);
 
+  fhOled.setMaxClipWindow();
+  fhOled.setFontRefHeightText();
   fhOled.clearBuffer();
   fhOled.sendBuffer();
 }
@@ -1375,6 +1378,7 @@ static void drawLiveStatusScreen(uint32_t now) {
 }
 
 static void drawCarousel() {
+  if (!fhOledPresent) return;
   uint32_t now = millis();
 
   // Highest priority: MAJOR 4/4 Auth Capture Alert
@@ -1483,18 +1487,37 @@ void fhCarouselBegin() {
   pinMode(FH_BUTTON, INPUT_PULLUP);
   pinMode(FH_VEXT, OUTPUT);
   digitalWrite(FH_VEXT, LOW);
-  delay(50);
-  Wire.begin(FH_OLED_SDA, FH_OLED_SCL);
+  delay(100);
+
+  // Clean hardware reset pulse on OLED_RST before U8g2 initializes I2C (no premature Wire.begin)
+  pinMode(FH_OLED_RST, OUTPUT);
+  digitalWrite(FH_OLED_RST, HIGH);
+  delay(10);
+  digitalWrite(FH_OLED_RST, LOW);
+  delay(20);
+  digitalWrite(FH_OLED_RST, HIGH);
+  delay(30);
+
+  Wire.setTimeOut(15);
+  fhOled.setBusClock(400000);
   fhOled.begin();
 
-  // Play custom 5-phase "2FA" -> "Automation" -> "AUTOMATION" boot animation
-  playBootAnimation();
+  Wire.beginTransmission(0x3C);
+  uint8_t i2cErr = Wire.endTransmission();
+  fhOledPresent = (i2cErr == 0);
+  if (fhOledPresent) {
+    cliIO.println(F("[FIELDHUB] OLED I2C 0x3C: OK — playing boot animation"));
+    playBootAnimation();
+    cliIO.println(F("[FIELDHUB] Boot animation done"));
+  } else {
+    cliIO.println("[FIELDHUB] OLED I2C 0x3C NACK (err=" + String(i2cErr) + ") — skipping OLED animation");
+  }
 
   fhStatusView = true;
   fhCanPinoutView = false;
   fhLastActivityMs = millis();
   fhForceRedraw = true;
-  drawCarousel();
+  if (fhOledPresent) drawCarousel();
 }
 
 void fhCarouselService() {
@@ -1509,6 +1532,8 @@ void fhCarouselService() {
       digitalWrite(HELTEC_LED_PIN, ((now / 90) % 2) == 0 ? HIGH : LOW);
     }
   #endif
+
+  if (!fhOledPresent) return;
 
   // 3-second auto-return from carousel menus back to Live Status Display Screen
   if (!fhStatusView && !fhAnimActive && now >= fhAuthAlertUntil) {

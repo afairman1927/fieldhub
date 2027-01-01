@@ -44,7 +44,7 @@ extern LinkedList<IPAddress>* ipList;
 extern LinkedList<ProbeReqSsid>* probe_req_ssids;
 
 static constexpr int FH_MACRO_SLOTS = 6;
-static const char* FH_FW_VERSION = "v2.0.0-beta.1";
+static const char* FH_FW_VERSION = "v2.0.0-beta.2";
 
 CliIO cliIO;
 
@@ -272,8 +272,8 @@ bool fieldhubIsBleSuspended() { return fhBleSuspended; }
 bool fieldhubHasActiveTransfer() { return fhDlActive || fhUploadActive(); }
 
 // ---------- Telemetry & File Listing Helpers ----------
-static void emitStatusJson() {
-  if (!fhHasTransport()) return;
+static void emitStatusJson(bool forceEmit = false) {
+  if (!forceEmit && !fhHasTransport()) return;
 
   bool gpsFix = false;
   int gpsSats = 0;
@@ -573,7 +573,7 @@ static void handleControlCommand(const String& raw) {
   if (verb == "ping") {
     cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"ping\"}");
   } else if (verb == "status") {
-    emitStatusJson();
+    emitStatusJson(true);
   } else if (verb == "net") {
     emitNetJson();
   } else if (verb == "announce") {
@@ -1169,9 +1169,15 @@ uint8_t fieldhubDownloadPercent() {
 void fieldhubEmitNet() { emitNetJson(); }
 
 void fieldhubUiBegin() {
+  cliIO.println(String("[FIELDHUB] Booting ") + FH_FW_VERSION + "...");
+
   #ifdef HELTEC_LED_PIN
     pinMode(HELTEC_LED_PIN, OUTPUT);
-    digitalWrite(HELTEC_LED_PIN, LOW);
+    // Brief 2x white LED boot heartbeat for instant hardware confirmation
+    for (int i = 0; i < 2; i++) {
+      digitalWrite(HELTEC_LED_PIN, HIGH); delay(80);
+      digitalWrite(HELTEC_LED_PIN, LOW);  delay(80);
+    }
   #endif
 
   fhPrefs.begin("fh-ui", false);
@@ -1194,13 +1200,22 @@ void fieldhubUiBegin() {
     fhPrefs.putString("c5", "csimotion\nwait 20000\nstopscan");
   }
 
+  cliIO.println(F("[FIELDHUB] Init portals/CAN/watchlist..."));
   fhPortalSyncBegin();
   fhCanBegin();
   fhWatchlistBegin();
-  fhCarouselBegin();
-  if (savedStealth) fhCarouselSetStealth(true);
+
+  // Start BLE BEFORE OLED init/animation so the Android companion app ALWAYS connects immediately
+  cliIO.println(F("[FIELDHUB] Starting BLE server (FIELDHUB)..."));
   startBleServer();
   fhBleInitialized = true;
+  cliIO.println(F("[FIELDHUB] BLE advertising OK"));
+
+  cliIO.println(F("[FIELDHUB] Init OLED (Vext=36, SDA=17, SCL=18, RST=21)..."));
+  fhCarouselBegin();
+  if (savedStealth) fhCarouselSetStealth(true);
+
+  cliIO.println(String("[FIELDHUB] Ready — ") + FH_FW_VERSION + " (type 'help' or 'fh status')");
 }
 
 static void serviceAuth4Monitor(uint32_t now) {

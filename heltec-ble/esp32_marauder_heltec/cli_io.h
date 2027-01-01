@@ -106,6 +106,10 @@ class CliIO : public Stream {
     // Enqueue a structured CTRL notification line (newline-terminated).
     void sendCtrlLine(const String& line) {
       if (!line.length()) return;
+      if (usb && !linked && !fhWifiBridgeClientConnected() && !xPortInIsrContext()) {
+        usb->write((const uint8_t*)line.c_str(), line.length());
+        if (line[line.length() - 1] != '\n') usb->write('\n');
+      }
       portENTER_CRITICAL(&mux);
       for (size_t i = 0; i < line.length(); i++) {
         size_t next = (ctrlTail + 1) % sizeof(ctrlBuf);
