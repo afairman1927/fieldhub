@@ -580,11 +580,28 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
         MaterialButton mWifiBt = smallBtn(ctx, "Sniff All BT (Live)", R.color.fh_primary);
         mWifiBt.setOnClickListener(v -> ble.sendCliCommand("sniffbt", true));
+        MaterialButton mFlockTest = smallBtn(ctx, "Test Flock Alarm", R.color.fh_red);
+        mFlockTest.setOnClickListener(v -> ble.sendControl("fh flock_test"));
+        MaterialButton mFlockHold = smallBtn(ctx, "Hold: 10s", R.color.fh_amber);
+        mFlockHold.setOnClickListener(v -> {
+            final int[] opts = {5, 10, 15, 20, 30};
+            String[] labels = {"5s auto-clear", "10s auto-clear (Default)", "15s auto-clear", "20s auto-clear", "30s auto-clear"};
+            new AlertDialog.Builder(ctx)
+                    .setTitle("Flock / LPRD Auto-Clear Window")
+                    .setItems(labels, (d, which) -> {
+                        int sec = opts[which];
+                        mFlockHold.setText("Hold: " + sec + "s");
+                        ble.sendControl("fh flock_hold " + sec);
+                    })
+                    .show();
+        });
         MaterialButton mSweep = smallBtn(ctx, "Macro: Flock+Tag", R.color.fh_green);
         mSweep.setOnClickListener(v -> ble.sendControl("fh macro_run 3"));
         MaterialButton mRid = smallBtn(ctx, "RemoteID", R.color.fh_surface_alt);
         mRid.setOnClickListener(v -> showRemoteIdDialog());
         row.addView(mWifiBt);
+        row.addView(mFlockTest);
+        row.addView(mFlockHold);
         row.addView(mSweep);
         row.addView(mRid);
         hsv.addView(row);
@@ -742,21 +759,34 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
         lookupRow.setPadding(0, dp(3), 0, dp(3));
 
         EditText etMac = new EditText(ctx);
-        etMac.setHint("Lookup MAC/OUI (e.g. 60:60:1F)");
+        etMac.setHint("Lookup MAC/OUI (e.g. 60:60:1F or AA:BB:CC:11:22:33)");
         etMac.setSingleLine(true);
+        etMac.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         etMac.setTextSize(12);
         etMac.setTypeface(Typeface.MONOSPACE);
         etMac.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
         etMac.setHintTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
         etMac.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_bg));
         etMac.setPadding(dp(8), dp(4), dp(8), dp(4));
+        Runnable doLookup = () -> {
+            String m = etMac.getText().toString().trim();
+            if (!m.isEmpty()) {
+                lastOuiLookup = ble.lookupMac(m);
+                renderMacsPanel();
+            }
+        };
+        etMac.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                    || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                doLookup.run();
+                return true;
+            }
+            return false;
+        });
         lookupRow.addView(etMac, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         MaterialButton btnLookup = smallBtn(ctx, "Lookup", R.color.fh_primary);
-        btnLookup.setOnClickListener(v -> {
-            String m = etMac.getText().toString().trim();
-            if (!m.isEmpty()) ble.sendControl("fh oui " + m);
-        });
+        btnLookup.setOnClickListener(v -> doLookup.run());
         lookupRow.addView(btnLookup);
         card.addView(lookupRow);
 
@@ -793,9 +823,10 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
     private void renderMacsPanel() {
         if (tvOuiSummary == null || macListBox == null || getContext() == null) return;
         Context ctx = getContext();
+        int ieeeCount = LocalOuiDatabase.get(ctx).entryCount();
         tvOuiSummary.setText(String.format(Locale.US,
-                "Heltec OUI DB: %d built-in + %d custom · %d Protected IoT MACs (guardrail active)",
-                latestTargets.ouiBuiltin, latestTargets.ouiCustom, latestTargets.protectedList.size()));
+                "Offline IEEE DB: %,d OUIs · Heltec: %d built-in + %d custom · %d Protected IoT",
+                ieeeCount, latestTargets.ouiBuiltin, latestTargets.ouiCustom, latestTargets.protectedList.size()));
 
         if (tvOuiResult != null) {
             if (lastOuiLookup != null) {

@@ -18,6 +18,7 @@
 #include <esp_idf_version.h>
 #ifdef MARAUDER_HELTEC_BLE
   #include "fieldhub_heltec_ui.h"
+  #include "fh_flock_alarm.h"
   #include "oui_db.h"
   #include "net.h"
   #define Serial cliIO
@@ -870,6 +871,18 @@ String screenIdentifier(const String& value) {
             return;
 
           wifi_scan_obj.bt_cb_busy = true;
+
+          #ifdef MARAUDER_HELTEC_BLE
+          {
+            // Universal passive LPRD/ALPR/Flock detection across ALL active BLE scan modes
+            char flkKind[20];
+            char flkLabel[32];
+            if (fhFlockClassifyBle(mac_char, payLoad.data(), len, name.c_str(),
+                                   flkKind, sizeof(flkKind), flkLabel, sizeof(flkLabel))) {
+              fhFlockRecordHit("BLE", flkKind, mac_char, flkLabel, (int8_t)rssi);
+            }
+          }
+          #endif
     
           int buf = 0;
             
@@ -992,28 +1005,30 @@ String screenIdentifier(const String& value) {
                 }
               }
 
-              Serial.print((String)rssi + " " + mac);
+              Serial.println((String)rssi + " " + mac);
 
-              AirTag airtag;
-              airtag.mac = mac;
-              #ifndef HAS_NIMBLE_2
-                airtag.payload.assign(payLoad, payLoad + len);
-                airtag.payloadSize = len;
-              #else
-                airtag.payload = payLoad;
-                airtag.payloadSize = payLoad.size();
-              #endif              
-              airtag.rssi = rssi;
-              airtag.last_seen = millis();
-              if (is_fmna)
-                airtag.is_fmna = true;
-              else if (is_dult)
-                airtag.is_dult = true;
-              else
-                airtag.is_airtag = true;
-              airtag.device_address = advertisedDevice->getAddress();
+              if (airtags->size() < 64) {
+                AirTag airtag;
+                airtag.mac = mac;
+                #ifndef HAS_NIMBLE_2
+                  airtag.payload.assign(payLoad, payLoad + len);
+                  airtag.payloadSize = len;
+                #else
+                  airtag.payload = payLoad;
+                  airtag.payloadSize = payLoad.size();
+                #endif
+                airtag.rssi = rssi;
+                airtag.last_seen = millis();
+                if (is_fmna)
+                  airtag.is_fmna = true;
+                else if (is_dult)
+                  airtag.is_dult = true;
+                else
+                  airtag.is_airtag = true;
+                airtag.device_address = advertisedDevice->getAddress();
 
-              marauder::memoryGuardedAdd(airtags, airtag);
+                marauder::memoryGuardedAdd(airtags, airtag);
+              }
 
 
               if (wifi_scan_obj.currentScanMode != BT_SCAN_AIRTAG_MON) {
@@ -1039,21 +1054,23 @@ String screenIdentifier(const String& value) {
 
             bool match = false;
             String color = "";
-            for (int i = 0; i <= len - 4; i++) {
-              if (payLoad[i] == 0x81 && payLoad[i+1] == 0x30) {
-                match = true;
-                color = "Black";
-                break;
-              }
-              if (payLoad[i] == 0x82 && payLoad[i+1] == 0x30) {
-                match = true;
-                color = "White";
-                break;
-              }
-              if (payLoad[i] == 0x83 && payLoad[i+1] == 0x30) {
-                color = "Transparent";
-                match = true;
-                break;
+            if (len >= 4) {
+              for (size_t i = 0; i + 4 <= len; i++) {
+                if (payLoad[i] == 0x81 && payLoad[i+1] == 0x30) {
+                  match = true;
+                  color = "Black";
+                  break;
+                }
+                if (payLoad[i] == 0x82 && payLoad[i+1] == 0x30) {
+                  match = true;
+                  color = "White";
+                  break;
+                }
+                if (payLoad[i] == 0x83 && payLoad[i+1] == 0x30) {
+                  color = "Transparent";
+                  match = true;
+                  break;
+                }
               }
             }
 
@@ -1069,13 +1086,15 @@ String screenIdentifier(const String& value) {
 
               Serial.println((String)rssi + " " + mac + "\nName: " + name);
 
-              Flipper flipper;
-              flipper.mac = mac;
-              flipper.name = name;
-              flipper.rssi = rssi;
-              flipper.last_seen = millis();
+              if (flippers->size() < 64) {
+                Flipper flipper;
+                flipper.mac = mac;
+                flipper.name = name;
+                flipper.rssi = rssi;
+                flipper.last_seen = millis();
 
-              marauder::memoryGuardedAdd(flippers, flipper);
+                marauder::memoryGuardedAdd(flippers, flipper);
+              }
 
               #ifdef HAS_SCREEN
                 display_obj.queueLine("Flipper: " + screenName(name) + ",                 ");
@@ -1175,6 +1194,8 @@ String screenIdentifier(const String& value) {
                   display_obj.queueLine(display_string);
                   display_obj.loading = false;
                 }
+              #else
+                Serial.println();
               #endif
 
               /*Serial.println("\n========== BLE Advertisement ==========");
@@ -7068,6 +7089,7 @@ void WiFiScan::RunBluetoothScan(uint8_t scan_mode, uint16_t color) {
       #else
         pBLEScan->start(0, scanCompleteCB, false);
       #endif
+      this->ble_scanning = true;
     }
     this->ble_initialized = true;
 
@@ -7264,6 +7286,26 @@ void WiFiScan::apSnifferCallbackFull(void* buf, wifi_promiscuous_pkt_type_t type
     // We got an AP. Check if in list and add if not
     if ((snifferPacket->payload[0] == 0x80) && (buf == 0))
     {
+      #ifdef MARAUDER_HELTEC_BLE
+      if (len > 38) {
+        char beaconSsid[33] = "";
+        int sLen = snifferPacket->payload[37];
+        if (sLen > 0) {
+          if (sLen > 32) sLen = 32;
+          if (38 + sLen <= len) {
+            memcpy(beaconSsid, &snifferPacket->payload[38], sLen);
+            beaconSsid[sLen] = '\0';
+          }
+        }
+        char flkKind[20];
+        char flkLabel[32];
+        if (fhFlockClassifyWifi(&snifferPacket->payload[10], snifferPacket->payload, (size_t)len,
+                                beaconSsid, flkKind, sizeof(flkKind), flkLabel, sizeof(flkLabel))) {
+          fhFlockRecordHit("WiFi", flkKind, &snifferPacket->payload[10], flkLabel,
+                           (int8_t)snifferPacket->rx_ctrl.rssi);
+        }
+      }
+      #endif
       // Get security info
       uint8_t security_type = wifi_scan_obj.getSecurityType(snifferPacket->payload, len);
       
@@ -8744,6 +8786,35 @@ void WiFiScan::beaconSnifferCallback(void* buf, wifi_promiscuous_pkt_type_t type
 
   char addr[] = "00:00:00:00:00:00";
   getMAC(addr, snifferPacket->payload, 10);
+
+  #ifdef MARAUDER_HELTEC_BLE
+  if (type == WIFI_PKT_MGMT && len > 28) {
+    uint8_t ftype = snifferPacket->payload[0];
+    if (ftype == 0x80 || ftype == 0x40) {
+      char mgmtSsid[33] = "";
+      int sOff = (ftype == 0x80) ? 38 : 26;
+      int sLenOff = (ftype == 0x80) ? 37 : 25;
+      if (sLenOff < len) {
+        int sLen = snifferPacket->payload[sLenOff];
+        if (sLen > 0) {
+          if (sLen > 32) sLen = 32;
+          if (sOff + sLen <= len) {
+            memcpy(mgmtSsid, &snifferPacket->payload[sOff], sLen);
+            mgmtSsid[sLen] = '\0';
+          }
+        }
+      }
+      char flkKind[20];
+      char flkLabel[32];
+      int effLen = (len > 4) ? (len - 4) : len;
+      if (fhFlockClassifyWifi(src_addr, snifferPacket->payload, (size_t)effLen,
+                              mgmtSsid, flkKind, sizeof(flkKind), flkLabel, sizeof(flkLabel))) {
+        fhFlockRecordHit("WiFi", flkKind, src_addr, flkLabel,
+                         (int8_t)snifferPacket->rx_ctrl.rssi);
+      }
+    }
+  }
+  #endif
 
   if ((wifi_scan_obj.currentScanMode == WIFI_SCAN_PROBE) ||
       (wifi_scan_obj.currentScanMode == WIFI_SCAN_AP) ||
@@ -12579,31 +12650,43 @@ void WiFiScan::main(uint32_t currentTime)
     if (currentTime - initTime >= this->channel_hop_delay * HOP_DELAY) {
       initTime = millis();
       #ifdef HAS_BT
-        if (this->ble_scanning) {
-          pBLEScan->stop();
-          this->bt_pending_clear = true;
-          const uint32_t callback_wait_started = millis();
-          while (bt_cb_busy && millis() - callback_wait_started < 500)
-            delay(1);
-          // A callback must not be allowed to wedge the UI forever. Stopping the
-          // scanner above prevents new callbacks; after the bounded drain any
-          // remaining true value is stale state from an early-return path.
-          bt_cb_busy = false;
-          pBLEScan->clearResults();
-          this->bt_pending_clear = false;
-          this->ble_scanning = false;
-        }
-        else {
-          if (WiFi.scanComplete() != WIFI_SCAN_RUNNING) {
+        #ifdef MARAUDER_HELTEC_BLE
+          // Concurrent NimBLE uses setMaxResults(0), so avoid 1s stop/clear thrashing & blind gaps
+          if (pBLEScan && !pBLEScan->isScanning() && WiFi.scanComplete() != WIFI_SCAN_RUNNING) {
             #ifdef HAS_NIMBLE_2
-              pBLEScan->start(0, false, false); // Scan is in MS
+              pBLEScan->start(0, false, false);
             #else
               pBLEScan->start(0, scanCompleteCB, false);
             #endif
             this->ble_scanning = true;
-            return;
           }
-        }
+        #else
+          if (this->ble_scanning) {
+            pBLEScan->stop();
+            this->bt_pending_clear = true;
+            const uint32_t callback_wait_started = millis();
+            while (bt_cb_busy && millis() - callback_wait_started < 500)
+              delay(1);
+            // A callback must not be allowed to wedge the UI forever. Stopping the
+            // scanner above prevents new callbacks; after the bounded drain any
+            // remaining true value is stale state from an early-return path.
+            bt_cb_busy = false;
+            pBLEScan->clearResults();
+            this->bt_pending_clear = false;
+            this->ble_scanning = false;
+          }
+          else {
+            if (WiFi.scanComplete() != WIFI_SCAN_RUNNING) {
+              #ifdef HAS_NIMBLE_2
+                pBLEScan->start(0, false, false); // Scan is in MS
+              #else
+                pBLEScan->start(0, scanCompleteCB, false);
+              #endif
+              this->ble_scanning = true;
+              return;
+            }
+          }
+        #endif
       #endif
       if (currentScanMode == BT_SCAN_FLOCK) {
         #ifdef MARAUDER_HELTEC_BLE

@@ -17,12 +17,18 @@ void BatteryInterface::main(uint32_t currentTime) {
       //Serial.println("Checking Battery Level");
       this->initTime = millis();
       int8_t new_level = this->getBatteryLevel();
-      //this->battery_level = this->getBatteryLevel();
-      if (this->battery_level != new_level) {
-        Serial.println(text00 + (String)new_level);
-        this->battery_level = new_level;
-        Serial.println("Battery Level: " + (String)this->battery_level);
-      }
+      #ifdef MARAUDER_HELTEC_BLE
+        // Avoid +/-1% USB-C ADC jitter flooding the BLE console; telemetry JSON + OLED read battery_level directly.
+        if (this->battery_level < 0 || abs((int)new_level - (int)this->battery_level) >= 2) {
+          this->battery_level = new_level;
+        }
+      #else
+        if (this->battery_level != new_level) {
+          Serial.println(text00 + (String)new_level);
+          this->battery_level = new_level;
+          Serial.println("Battery Level: " + (String)this->battery_level);
+        }
+      #endif
     }
   }
 }

@@ -67,6 +67,9 @@ public final class FieldhubBleManager {
         default void onAlertEvent(FieldhubModels.AlertEvent alert) {}
         default void onBtCountdownTick(int remainingSec) {}
         default void onOuiLookupResult(FieldhubModels.OuiLookupResult result) {}
+        default void onFlockHit(String kind, String radio, String mac, String label,
+                                int rssi, int hits, int holdSec, boolean muted) {}
+        default void onFlockClear() {}
         default void onRemoteWardriveRequested(boolean start) {}
         default void onAuthRequired(String errorMsg) {}
         default void onAuthUnlocked() {}
@@ -178,6 +181,7 @@ public final class FieldhubBleManager {
 
     private FieldhubBleManager(Context appContext) {
         this.appContext = appContext;
+        LocalOuiDatabase.get(appContext).preloadAsync();
         this.phoneLocation = new PhoneLocationManager(appContext);
         this.localLogger = new LocalCaptureLogger(appContext);
         this.wifiBridge = new WifiBridgeTransport(appContext, new WifiBridgeTransport.Callback() {
@@ -478,8 +482,64 @@ public final class FieldhubBleManager {
         return true;
     }
 
+    /**
+     * Instant MAC/OUI lookup: resolves immediately offline against the bundled 46.5k IEEE OUI DB,
+     * and if linked to Heltec also queries fh oui so custom /oui_db.csv + Protected IoT status merge in.
+     */
+    public FieldhubModels.OuiLookupResult lookupMac(String rawMacOrOui) {
+        String q = rawMacOrOui != null ? rawMacOrOui.trim() : "";
+        LocalOuiDatabase db = LocalOuiDatabase.get(appContext);
+        FieldhubModels.OuiLookupResult local = db.lookup(q);
+        // Merge known Protected status from cached Heltec target inventory
+        if (local.mac != null && !local.mac.isEmpty()) {
+            for (FieldhubModels.ProtectedEntry pe : latestTargets.protectedList) {
+                if (local.mac.equalsIgnoreCase(pe.mac)) {
+                    local.isProtected = true;
+                    break;
+                }
+            }
+        }
+        if (isLinked() && sessionAuthed) {
+            sendControl("fh oui " + q);
+        } else {
+            appendConsole(String.format(Locale.US, "[OUI] %s -> %s · %s [%s]%s\n",
+                    local.mac, local.vendor, local.model, local.category,
+                    local.isProtected ? " [PROTECTED]" : ""));
+        }
+        for (Listener l : listeners) l.onOuiLookupResult(local);
+        return local;
+    }
+
+    private void enrichTargetsWithLocalOui(FieldhubModels.TargetInventory inv) {
+        if (inv == null) return;
+        LocalOuiDatabase db = LocalOuiDatabase.get(appContext);
+        enrichDeviceList(inv.aps, db);
+        enrichDeviceList(inv.ble, db);
+    }
+
+    private static void enrichDeviceList(List<FieldhubModels.TargetDevice> list, LocalOuiDatabase db) {
+        if (list == null) return;
+        for (FieldhubModels.TargetDevice d : list) {
+            if (d == null || d.mac == null || d.mac.isEmpty()) continue;
+            boolean unknown = d.vendor == null || d.vendor.isEmpty()
+                    || "Unknown".equalsIgnoreCase(d.vendor);
+            if (!unknown) continue;
+            FieldhubModels.OuiLookupResult local = db.lookup(d.mac);
+            if (!"Unassigned IEEE OUI".equals(local.vendor) && !"Invalid MAC/OUI".equals(local.vendor)) {
+                d.vendor = local.vendor;
+                if (d.model == null || d.model.isEmpty() || d.model.startsWith("OUI ")) {
+                    d.model = local.model;
+                }
+                if (d.category == null || d.category.isEmpty() || "Unknown".equalsIgnoreCase(d.category)) {
+                    d.category = local.category;
+                }
+            }
+        }
+    }
+
     /** Stop active phone wardrive, local scan logs, and Heltec scan; auto-pull any temp PCAP. */
     public void stopAllScans() {
+        for (Listener l : listeners) l.onFlockClear();
         boolean wasWardrive = localLogger.isWardriveActive();
         String wdSummary = wasWardrive ? localLogger.stopWardriveSession() : "";
         String scanSummary = localLogger.stopScanSession();
@@ -1112,6 +1172,7 @@ public final class FieldhubBleManager {
                 for (Listener l : listeners) l.onPortalsUpdated(latestPortals);
             } else if (line.startsWith("@FH:TARGETS:")) {
                 latestTargets = FieldhubModels.TargetInventory.fromJson(new JSONObject(line.substring(12)));
+                enrichTargetsWithLocalOui(latestTargets);
                 for (Listener l : listeners) l.onTargetsUpdated(latestTargets);
             } else if (line.startsWith("@FH:SCAN_RESULTS:")) {
                 String rawJson = line.substring(17);
@@ -1142,11 +1203,29 @@ public final class FieldhubBleManager {
             } else if (line.startsWith("@FH:OUI:")) {
                 FieldhubModels.OuiLookupResult res =
                         FieldhubModels.OuiLookupResult.fromJson(new JSONObject(line.substring(8)));
+                res = LocalOuiDatabase.get(appContext).enrich(res);
+                appendConsole(String.format(Locale.US, "[OUI] %s -> %s · %s [%s]%s\n",
+                        res.mac, res.vendor, res.model, res.category,
+                        res.isProtected ? " [PROTECTED]" : ""));
                 for (Listener l : listeners) l.onOuiLookupResult(res);
             } else if (line.startsWith("@FH:EVENT:")) {
                 JSONObject o = new JSONObject(line.substring(10));
                 String evType = o.optString("type", "");
-                if ("bt_pause".equals(evType)) {
+                if ("flock_hit".equals(evType)) {
+                    String kind = o.optString("kind", "FLOCK CAM");
+                    String radio = o.optString("radio", "RF");
+                    String mac = o.optString("mac", "");
+                    String label = o.optString("label", "");
+                    int rssi = o.optInt("rssi", -70);
+                    int hits = o.optInt("hits", 1);
+                    int holdSec = o.optInt("holdSec", 10);
+                    boolean muted = o.optBoolean("muted", false);
+                    for (Listener l : listeners) {
+                        l.onFlockHit(kind, radio, mac, label, rssi, hits, holdSec, muted);
+                    }
+                } else if ("flock_clear".equals(evType)) {
+                    for (Listener l : listeners) l.onFlockClear();
+                } else if ("bt_pause".equals(evType)) {
                     int timeout = o.optInt("timeout", 60);
                     if (timeout > 0) {
                         btPauseUntilMs = System.currentTimeMillis() + timeout * 1000L;

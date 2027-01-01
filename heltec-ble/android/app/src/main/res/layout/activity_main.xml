@@ -105,6 +105,67 @@
         android:layout_height="1dp"
         android:background="@color/fh_border" />
 
+    <!-- Persistent Flashing FLOCK / ALPR / LPRD Proximity Alert Banner (visible across all tabs) -->
+    <LinearLayout
+        android:id="@+id/flock_alert_banner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/fh_red"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingEnd="6dp">
+
+            <TextView
+                android:id="@+id/tv_flock_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="!! FLOCK / LPRD NEARBY !!"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_flock_detail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="monospace"
+                android:maxLines="1"
+                android:text="[BLE] 58:8E:81 · -55 dBm · Clears in 10s"
+                android:textColor="#FFF3C4"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_flock_mute"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="MUTE LED+SFX"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold"
+            app:strokeColor="#FFFFFF" />
+    </LinearLayout>
+
     <!-- Live Heltec OLED Mirror Strip (right-to-left slide animation + remote controls) -->
     <LinearLayout
         android:id="@+id/oled_mirror_bar"

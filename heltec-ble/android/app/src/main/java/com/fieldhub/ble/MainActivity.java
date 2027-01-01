@@ -39,10 +39,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * FIELDHUB v3.0.0 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
- * Hosts persistent status + STOP bar, 4-digit OLED Pairing PIN unlock dialog,
- * Live Heltec OLED Mirror Strip (right-to-left slide animation + remote PRG controls),
- * zero-disconnect concurrent NimBLE scanning, haptic 4/4 Auth & Watchlist alerts, and 5 tabs.
+ * FIELDHUB v3.0.1 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
+ * Hosts persistent status + STOP bar, flashing FLOCK/LPRD proximity alarm banner
+ * (radar SFX + haptics + MUTE LED+SFX keeping OLED active), 4-digit OLED Pairing PIN unlock,
+ * Live Heltec OLED Mirror Strip, zero-disconnect concurrent NimBLE scanning, and 5 tabs.
  */
 public class MainActivity extends AppCompatActivity implements FieldhubBleManager.Listener {
 
@@ -56,6 +56,13 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private MaterialButton btnReconnect;
     private MaterialButton btnStopAll;
     private BottomNavigationView bottomNav;
+
+    // Persistent Flashing FLOCK / ALPR / LPRD Proximity Alarm views + controller
+    private View flockAlertBanner;
+    private TextView tvFlockTitle;
+    private TextView tvFlockDetail;
+    private MaterialButton btnFlockMute;
+    private FlockAlarmController flockAlarm;
 
     // Live OLED Mirror Strip views
     private View oledCardSlot;
@@ -100,6 +107,22 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         btnReconnect = findViewById(R.id.btn_reconnect);
         btnStopAll = findViewById(R.id.btn_stop_all);
 
+        flockAlertBanner = findViewById(R.id.flock_alert_banner);
+        tvFlockTitle = findViewById(R.id.tv_flock_title);
+        tvFlockDetail = findViewById(R.id.tv_flock_detail);
+        btnFlockMute = findViewById(R.id.btn_flock_mute);
+        flockAlarm = new FlockAlarmController(this, this::renderFlockBanner);
+        btnFlockMute.setOnClickListener(v -> {
+            boolean nextMute = !flockAlarm.isMuted();
+            flockAlarm.setMutedLocal(nextMute);
+            if (ble.isLinked()) {
+                ble.sendControl("fh flock_mute " + (nextMute ? "1" : "0"));
+            }
+            Toast.makeText(this,
+                    nextMute ? "Muted LED + Radar SFX (OLED stays active)" : "Unmuted Flock Alarm",
+                    Toast.LENGTH_SHORT).show();
+        });
+
         oledCardSlot = findViewById(R.id.oled_card_slot);
         ivOledIcon = findViewById(R.id.iv_oled_icon);
         tvOledItem = findViewById(R.id.tv_oled_item);
@@ -113,6 +136,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
 
         btnReconnect.setOnClickListener(v -> ensurePermsAndConnect(true));
         btnStopAll.setOnClickListener(v -> {
+            if (flockAlarm != null) flockAlarm.clearNow();
             ble.stopAllScans();
             Toast.makeText(this, "Stopped scan / CAN / logging", Toast.LENGTH_SHORT).show();
         });
@@ -415,7 +439,52 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     }
 
     @Override
+    public void onFlockHit(String kind, String radio, String mac, String label,
+                           int rssi, int hits, int holdSec, boolean muted) {
+        if (flockAlarm != null) {
+            flockAlarm.onFlockHit(kind, radio, mac, label, rssi, hits, holdSec, muted);
+        }
+    }
+
+    @Override
+    public void onFlockClear() {
+        if (flockAlarm != null) {
+            flockAlarm.clearNow();
+        }
+    }
+
+    private void renderFlockBanner(boolean visible, boolean flashInverted, boolean muted,
+                                   String kind, String radio, String mac, String label,
+                                   int rssi, int hits, int remSec) {
+        if (flockAlertBanner == null || tvFlockTitle == null || tvFlockDetail == null || btnFlockMute == null) return;
+        if (!visible) {
+            flockAlertBanner.setVisibility(View.GONE);
+            return;
+        }
+        flockAlertBanner.setVisibility(View.VISIBLE);
+        int bgColor = flashInverted
+                ? ContextCompat.getColor(this, R.color.fh_red)
+                : ContextCompat.getColor(this, R.color.fh_terminal_bg);
+        int titleColor = flashInverted
+                ? android.graphics.Color.WHITE
+                : ContextCompat.getColor(this, R.color.fh_red);
+        flockAlertBanner.setBackgroundColor(bgColor);
+        tvFlockTitle.setTextColor(titleColor);
+
+        String titlePrefix = muted ? "[MUTED · OLED ACTIVE] " : "!! FLOCK / LPRD NEARBY !! ";
+        tvFlockTitle.setText(titlePrefix + kind + " (" + rssi + " dBm)");
+
+        String idPart = (label != null && !label.isEmpty() && !label.equalsIgnoreCase(mac))
+                ? (label + " · " + mac)
+                : mac;
+        tvFlockDetail.setText(String.format(Locale.US, "[%s] %s · Hits:%d · Drops in %ds",
+                radio, idPart, hits, remSec));
+        btnFlockMute.setText(muted ? "UNMUTE" : "MUTE LED+SFX");
+    }
+
+    @Override
     protected void onDestroy() {
+        if (flockAlarm != null) flockAlarm.release();
         dismissAuthDialog();
         super.onDestroy();
     }
@@ -543,6 +612,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     public void onConnectionChanged(FieldhubBleManager.ConnState state, String detail) {
         if (state != FieldhubBleManager.ConnState.CONNECTED && state != FieldhubBleManager.ConnState.WIFI_BRIDGE) {
             dismissAuthDialog();
+            if (flockAlarm != null) flockAlarm.clearNow();
         }
         int color;
         String badge;

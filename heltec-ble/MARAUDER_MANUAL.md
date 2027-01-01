@@ -2,9 +2,9 @@
   <img src="../assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (FHM v3.0.0) — CLI & Tool Reference Manual
+# FIELDHUB Marauder (FHM v3.0.1) — CLI & Tool Reference Manual
 
-Complete syntax reference and function guide for the ESP32 Marauder CLI, CAN Bus TWAI listener, Watchlist/Sentry engine, and FIELDHUB control commands compiled into the standalone **Heltec WiFi LoRa 32 V4.3 R2** (`MARAUDER_HELTEC_BLE`) firmware.
+Complete syntax reference and function guide for the ESP32 Marauder CLI, Global Flock/ALPR/LPRD Proximity Alarm, CAN Bus TWAI listener, Watchlist/Sentry engine, and FIELDHUB control commands compiled into the standalone **Heltec WiFi LoRa 32 V4.3 R2** (`MARAUDER_HELTEC_BLE`) firmware.
 
 > **Authorization Notice:** Operate RF monitoring, LAN discovery, CAN Bus listening, and lab testing tools strictly on networks, vehicles, devices, and spectrum you own or have explicit written authorization to assess.
 
@@ -19,8 +19,10 @@ Complete syntax reference and function guide for the ESP32 Marauder CLI, CAN Bus
 - `"<text>"` — quoted string argument (required when a value contains spaces).
 - All commands are **newline-terminated** and accepted over **BLE (`CMD` characteristic)** or **USB-C CDC Serial (`115200` baud)**.
 
-### Heltec + Android Companion Behavior (`v3.0.0`)
-- **Zero-Disconnect Concurrent NimBLE Scanning:** ESP32-S3 runs NimBLE **Peripheral (Android GATT Server)** and **Observer (`NimBLEScan`)** simultaneously. All Bluetooth scans (`sniffbt`, `sniffbt -t flock`, `airtag`, `flipper`, `meta`, `ibeacon`, `sniffskim`, `remoteid scan`, `foxhunt -b`, `recon ble`, `mactrack`) stream live over the authenticated BLE link with **zero disconnects** and **zero Wi-Fi SoftAP overhead**, allowing `Flock` and `RemoteID` to scan both BLE and Wi-Fi simultaneously. By default (`fh bt_timer 0`), scans run untimed until `STOP` (or auto-stop after `--dur <sec>` if provided).
+### Heltec + Android Companion Behavior (`v3.0.1`)
+- **Worldwide Stationary & Vehicle-Mounted FLOCK / ALPR / LPRD Proximity Alarm:** Passive BLE + Wi-Fi detection runs automatically across **all** active scans (covering Flock Safety, Axon Fleet/Signal/BodyWorn, Motorola/Vigilant/WatchGuard, Genetec AutoVu, Leonardo/ELSAG, Rekor/Neology/PIPS, Jenoptik/Kapsch/Vitronic/PoliScan/Gatso/Tattile/Survision/AeroRanger/Redflex/Acusensus, and global ALPR/ANPR/LPRD markers). Any match drives a ~9 Hz strobing Heltec LED (`GPIO 35`), full-screen flashing **`!! FLOCK !!` / `!! CAR LPR !!`** OLED takeover (waking from Stealth Mode), and Android's flashing banner + repeating radar tone + intense haptics. Alarms repeat continuously while the unit remains in range and auto-clear **10 s** after it falls off (`fh flock_hold <5-60>`). Tapping **`MUTE LED+SFX`** (or Heltec **PRG** / `fh flock_mute 1`) silences the strobing LED and phone sound/haptics **without stopping the OLED alert**.
+- **Full Offline 46,500+ IEEE OUI Database:** The Android app bundles **46,521 official IEEE MA-L/MA-M/MA-S/IAB entries** merged with Heltec's flash OUI table, `/oui_db.csv` custom entries, and `/protected_macs.txt` guardrail, resolving MAC lookups instantly offline and echoing `[OUI]` results in the Console.
+- **Zero-Disconnect Concurrent NimBLE Scanning:** ESP32-S3 runs NimBLE **Peripheral (Android GATT Server)** and **Observer (`NimBLEScan`)** simultaneously (`8 KB` host stack, continuous scanning without 1 s blind gaps). All Bluetooth scans (`sniffbt`, `sniffbt -t flock`, `airtag`, `flipper`, `meta`, `ibeacon`, `sniffskim`, `remoteid scan`, `foxhunt -b`, `recon ble`, `mactrack`) stream live over the authenticated BLE link with **zero disconnects** and **zero Wi-Fi SoftAP overhead**, allowing `Flock` and `RemoteID` to scan both BLE and Wi-Fi simultaneously. By default (`fh bt_timer 0`), scans run untimed until `STOP` (or auto-stop after `--dur <sec>` if provided).
 - **Random 4-Digit OLED Pairing Lock PIN on Boot:** On every reboot, the Heltec generates a random 4-digit PIN (`0000`–`9999`) via `esp_random()` and sits idle on the **`PAIRING LOCK`** OLED screen. Wireless BLE commands (other than `fh ping` and `fh auth <PIN>`) are rejected until unlocked (4 wrong tries -> 10 s lockout); wired USB-C CDC remains locally unlocked.
 - **3-Second Auto-Return Status Display & Dynamic Counters:** After 3 seconds of menu inactivity, the Heltec OLED automatically returns to the **Live Status Display**, showing active counters for whichever scanner is running (Wi-Fi AP/STA/Beacons/Probes/Auth/Mgmt/Data, BT/Flock/AirTag/RemoteID/Packets, LAN IPs, CAN unique IDs/FPS, Foxhunt RSSI bar, or Idle summary). Enable **Stealth OLED** (`fh stealth 1`) to blank the panel after 3 s idle once unlocked.
 - **MAJOR `4/4` Auth Packet Alert:** Capturing all 4 EAPOL authentication packets for an authorized network triggers a 3.5-second pulsing inverted **`4/4 AUTH CAPTURED!`** OLED takeover + white LED strobe + Android dialog & haptic vibration, then returns to the Status screen.
@@ -259,16 +261,20 @@ Intercepted directly by `fieldhub_heltec_ui.cpp` over BLE `CMD` (`7f1d0002-...`)
 | `fh portal_stop` | `fh portal_stop` | Stops DNS/SoftAP, resets `WiFi.mode(WIFI_OFF)`, and emits updated `@FH:PORTALS:` and `@FH:UI:`. |
 | `fh portal_rm` | `fh portal_rm <file.html>` | Deletes an HTML file from `/portals/` (stopping the portal first if currently serving that file). |
 | `fh targets` | `fh targets` | Emits `@FH:TARGETS:{aps:[...],ble:[...],oui:{builtin,custom,protected:[...]}}` enriched with Heltec's local OUI Vendor/Model database, Watchlist, Auth `4/4` status, and Protected IoT status. |
-| `fh oui` | `fh oui <MAC or OUI>` | Resolves a 3-byte OUI (`AA:BB:CC`) or 6-byte MAC (`AA:BB:CC:DD:EE:FF`) against LittleFS `/oui_db.csv` and compiled-in `PROGMEM` entries; emits `@FH:OUI:{...}` and flashes Vendor on OLED. |
+| `fh oui` | `fh oui <MAC or OUI>` | Resolves a 3-byte OUI (`AA:BB:CC`) or 6-byte MAC (`AA:BB:CC:DD:EE:FF`) against LittleFS `/oui_db.csv` and compiled-in `PROGMEM` entries; Android merges the result with its bundled 46,521-entry offline IEEE OUI DB, echoes `[OUI]` to console, and flashes Vendor on OLED. |
 | `fh oui_add` | `fh oui_add <MAC_or_OUI>\|<Vendor>\|<Model>\|<Category>` | Appends or updates a custom exact-MAC or 3-byte OUI definition in LittleFS `/oui_db.csv` and refreshes `@FH:TARGETS:`. |
 | `fh protect` | `fh protect <MAC> <0\|1> [label]` | Adds (`1`) or removes (`0`) a MAC address from LittleFS `/protected_macs.txt` (Protected IoT Sensor Guardrail) and syncs both OLED and Android immediately. |
+| `fh flock_test` | `fh flock_test` | Triggers a 10-second simulated Mobile Car LPR / Flock alarm to bench-test Heltec's ~9 Hz strobing LED, flashing OLED takeover, Android radar SFX + haptics, Mute, and auto-clear. |
+| `fh flock_mute` | `fh flock_mute [0\|1]` | Mutes (`1`), unmutes (`0`), or toggles the strobing Heltec LED and Android radar/haptics during an active Flock/LPRD alert **without stopping the flashing OLED display**. Resets automatically on the next encounter. |
+| `fh flock_hold` | `fh flock_hold <5-60>` | Sets and persists the auto-clear timeout in seconds after the last detected Flock/LPRD packet (default `10` s; repeats continuously while still in range). |
+| `fh flock_clear` | `fh flock_clear` | Immediately clears an active Flock/LPRD proximity alarm across Heltec and Android. |
 | `fh put_begin` / `put_data` / `put_end` / `put_abort` | `fh put_begin <path>` <br> `fh put_data <base64>` <br> `fh put_end` | Safe chunked Base64 BLE file uploader restricted strictly to `/portals/*.html` (max 48 KB), `/oui_db.csv` (max 256 KB), and `/protected_macs.txt` (max 16 KB). Atomically replaces target file and reloads portals/OUI DB on completion. |
 | `fh files` | `fh files` | Emits `@FH:FILES:[...]` listing user capture files on LittleFS (excluding system, portal, watchlist, and OUI DB files). |
 | `fh dl` / `fh dl_cancel` / `fh rm` | `fh dl <path>` / `fh dl_cancel` / `fh rm <path>` | Streams a capture file over BLE `DATA` with CRC32 verification, cancels an active transfer, or deletes a capture file. |
 | `fh macros` / `macro_set` / `macro_run` | `fh macros` <br> `fh macro_set <0-5> <name>\|<cmds with \n>` <br> `fh macro_run <0-5>` | Lists, edits (max 20-char name, 500-char body with `wait <ms>`), or executes the 6 NVS macro slots. |
 | `fh bt_timer` | `fh bt_timer <0-3600>` | Sets and persists the default optional BT auto-stop timer (`0` [default] = untimed live concurrent BLE scan until `stopscan`; `1–3600 s` = auto-stop countdown while keeping the Android BLE link live). |
 | `fh wifi_join` / `fh wifi_off` | `fh wifi_join <ssid>\|<pass>` / `fh wifi_off` | Joins or disconnects Wi-Fi STA for optional Reticulum UDP bridging (cleanly stops any running portal first). |
-| `fh stop` | `fh stop` | Aborts macros/downloads/uploads, stops CAN/Recon/CSI/Portal/scans, executes `stopscan`, and restores BLE if temporarily suspended by an exclusive operation. |
+| `fh stop` | `fh stop` | Aborts macros/downloads/uploads, clears active Flock/LPRD alarm, stops CAN/Recon/CSI/Portal/scans, executes `stopscan`, and restores BLE if temporarily suspended by an exclusive operation. |
 | `fh ping` | `fh ping` | Returns `@FH:ACK:{"cmd":"ping"}` link heartbeat. |
 
 ---

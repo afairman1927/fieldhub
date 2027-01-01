@@ -52,7 +52,10 @@ public final class CliHelpDialog {
             {"Target", "clearlist -a / -c / -b", "clearlist -a", "Clear discovered AP, station, or BLE table"},
             // Bluetooth & RF Sensors (Concurrent Live BLE — stays connected!)
             {"BLE", "sniffbt [--dur N]", "sniffbt", "Live concurrent BLE scan (untimed until STOP, or optional --dur sec)"},
-            {"BLE", "sniffbt -t flock [--dur N]", "sniffbt -t flock", "Dual-radio BLE + Wi-Fi Flock Safety / ALPR detector (live BLE)"},
+            {"BLE", "sniffbt -t flock [--dur N]", "sniffbt -t flock", "Dual-radio BLE + Wi-Fi global Flock / ALPR / LPRD detector (live BLE)"},
+            {"BLE", "fh flock_test", "fh flock_test", "Trigger 10s bench test of Flock/LPRD LED strobe, OLED, radar SFX & haptics"},
+            {"BLE", "fh flock_mute <0|1>", "fh flock_mute 1", "Mute Heltec strobing LED + Android radar/haptics (OLED keeps flashing!)"},
+            {"BLE", "fh flock_hold <5-60>", "fh flock_hold 10", "Set Flock/LPRD auto-clear hold window in seconds (default 10s)"},
             {"BLE", "sniffbt -t airtag [--dur N]", "sniffbt -t airtag", "Detect Apple AirTag / FindMy / DULT trackers (live BLE)"},
             {"BLE", "sniffbt -t flipper [--dur N]", "sniffbt -t flipper", "Detect nearby Flipper Zero BLE advertisements (live BLE)"},
             {"BLE", "sniffbt -t meta [--dur N]", "sniffbt -t meta", "Detect smart-glasses / wearable BLE broadcasts (live BLE)"},
@@ -71,14 +74,14 @@ public final class CliHelpDialog {
             {"CAN", "fh can stop", "fh can stop", "Stop ESP32-S3 TWAI CAN driver cleanly"},
             // Watchlist, OUI, LoRa & System
             {"System", "fh auth <4-digit-PIN>", "fh auth ", "Authenticate wireless BLE link with the 4-digit OLED Pairing PIN"},
-            {"System", "fh oui <MAC|OUI>", "fh oui 60:60:1F", "Resolve MAC/OUI to local Heltec vendor & model database"},
+            {"System", "fh oui <MAC|OUI>", "fh oui 60:60:1F", "Resolve MAC/OUI via Heltec custom DB + 46.5k offline IEEE OUI DB"},
             {"System", "fh protect <MAC> <0|1> [lbl]", "fh protect AA:BB:CC:11:22:33 1 Sensor", "Toggle Protected IoT Sensor guardrail for a MAC"},
             {"System", "fh watch <key> <0|1> [lbl]", "fh watch AA:BB:CC 1 Perimeter", "Add/remove MAC, OUI, or SSID to Watchlist alerts"},
             {"System", "fh sentry <0|1> [peerHex]", "fh sentry 1 ", "Enable/disable 915 MHz LoRa Sentry push alerts"},
             {"System", "fh stealth <0|1>", "fh stealth 1", "Blank Heltec OLED after 3s idle once unlocked (tap PRG to wake)"},
             {"System", "fh bt_timer <sec>", "fh bt_timer 0", "Set default BT auto-stop timer (0 = untimed live BLE until STOP)"},
             {"System", "fh announce", "fh announce", "Broadcast Reticulum 915 MHz LoRa node announce"},
-            {"System", "fh stop / stopscan", "stopscan", "Immediately stop all active scans, CAN, and logging"}
+            {"System", "fh stop / stopscan", "stopscan", "Immediately stop all active scans, CAN, Flock alarm, and logging"}
     };
 
     public static void show(Context ctx, OnPickCommand onPick) {

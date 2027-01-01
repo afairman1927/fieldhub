@@ -28,7 +28,7 @@ public final class FieldhubModels {
 
     public static final class DeviceStatus {
         public String hw = "Heltec V4.3";
-        public String fw = "v3.0.0";
+        public String fw = "v3.0.1";
         public String ver = "";
         public int scanMode = 0;
         public String scan = "";
@@ -43,6 +43,9 @@ public final class FieldhubModels {
         public int watchCount = 0;
         public boolean sentryOn = false;
         public String sentryPeer = "";
+        public boolean flockActive = false;
+        public boolean flockMuted = false;
+        public int flockHold = 10;
         public String focus = "";
         public int batPct = -1;
         public int batMv = -1;
@@ -83,6 +86,9 @@ public final class FieldhubModels {
             s.watchCount = o.optInt("watchCount", 0);
             s.sentryOn = o.optBoolean("sentryOn", false);
             s.sentryPeer = o.optString("sentryPeer", "");
+            s.flockActive = o.optBoolean("flockActive", false);
+            s.flockMuted = o.optBoolean("flockMuted", false);
+            s.flockHold = o.optInt("flockHold", 10);
             s.focus = o.optString("focus", "");
             s.batPct = o.optInt("batPct", -1);
             s.batMv = o.optInt("batMv", -1);

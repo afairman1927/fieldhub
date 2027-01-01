@@ -2,9 +2,9 @@
   <img src="assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (`FHM v3.0.0`)
+# FIELDHUB Marauder (`FHM v3.0.1`)
 
-A **single-board, headless ESP32 Marauder field operations, RF diagnostics, CAN Bus listener, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), protected by a **random 4-digit OLED Pairing PIN on every boot** and paired **continuously over BLE** (using **ESP32-S3 Concurrent NimBLE Peripheral + Observer** so Bluetooth scans stream live with **zero BLE disconnects** and **zero SoftAP switches**) to its companion Android application with **full bidirectional OLED <-> Android UI synchronization**.
+A **single-board, headless ESP32 Marauder field operations, RF diagnostics, global Flock/ALPR/LPRD proximity alarm, CAN Bus listener, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), protected by a **random 4-digit OLED Pairing PIN on every boot** and paired **continuously over BLE** (using **ESP32-S3 Concurrent NimBLE Peripheral + Observer** so Bluetooth scans stream live with **zero BLE disconnects** and **zero SoftAP switches**) to its companion Android application with **full bidirectional OLED <-> Android UI synchronization**.
 
 No second board, no inter-board UART wiring, and no external GPS module required. Power on the Heltec, open the app on your Android phone, enter the 4-digit PIN displayed on the Heltec OLED, and you are securely linked.
 
@@ -16,32 +16,26 @@ No second board, no inter-board UART wiring, and no external GPS module required
 
 ---
 
-## What's New in `v3.0.0`
+## What's New in `v3.0.1`
 
-- **True Concurrent NimBLE Scanning (Zero BLE Disconnect, Zero SoftAP Overhead, Dual-Radio Flock & RemoteID)**:
-  - Uses ESP32-S3's concurrent NimBLE **Peripheral (Android GATT Server) + Observer (`NimBLEScan`)** roles simultaneously so every Bluetooth scanner (`sniffbt`, `sniffbt -t flock`, `airtag`, `flipper`, `meta`, `ibeacon`, `sniffskim`, `remoteid scan`, `foxhunt -b`, `recon ble`, `mactrack`) streams live directly over the authenticated Android BLE connection — **no disconnect, no Wi-Fi SoftAP popup, ~70 KB DRAM saved, and zero board reboots**.
-  - Runs untimed until `STOP` by default (`fh bt_timer 0`), while still honoring optional `--dur <sec>` auto-stop timers (e.g., macros) while staying connected live over BLE.
-  - Because Wi-Fi stays free, **`sniffbt -t flock`** and **`remoteid scan`** run **both BLE + Wi-Fi promiscuous scanning simultaneously** (using lightweight `WIFI_MODE_NULL` promiscuous sniffing on Heltec to save another ~40 KB DRAM, with fixed headless `[FLOCK WIFI]` console reporting and combined `Flk:` counter).
-- **Random 4-Digit OLED Pairing Authentication Code on Boot (Anti-Hijack Lock)**:
-  - Generates a fresh hardware-TRNG 4-digit PIN (`0000`–`9999`) + boot session ID on every reboot and sits idle on a framed **`PAIRING LOCK`** OLED screen until the Android app passes `fh auth <PIN>` (blocking unauthorized wireless commands and PRG menu navigation, with 4-try brute-force lockout for 10 s; wired USB-C CDC remains locally accessible for diagnostics).
-- **Zero-Drop BLE JSON Framing + Persistent Saved `.json` Scan Snapshots**:
-  - Atomic `16 KB` `ctrlBuf` with NimBLE `notify()` return-value retry flow control and staggered post-unlock Android sync (eliminating mid-JSON truncation errors).
-  - Every post-scan `@FH:SCAN_RESULTS:` Last-10 snapshot automatically saves as a pretty-printed `scan_results_YYYYMMDD_HHmmss.json` file on the phone + `Downloads/FIELDHUB/`, with a one-tap **`Inspect`** button in **Captures** to reopen and page targets 5 at a time anytime.
-- **Reticulum / LoRa Boot Visibility & OOM Resilience**:
-  - Prints explicit `[RNS]` SX1262 hardware init and 32-hex node hash milestones on USB-C Serial (`115200`), trims `netTask` stack overhead, and guards `Reticulum::loop()` against immediate restarts on a single transient allocation spike.
-- **Custom 5-Phase OLED Boot Animation (`2FA` -> `Automation` -> `AUTOMATION`), 3 s Auto-Return Status Screen & `4/4` Auth Alert**:
-  - Plays the `2FA -> AUTOMATION` animation on every power-up, shows live per-scanner counters (Wi-Fi AP/STA/Beacon/Probe/Auth/Mgmt/Data, BT/Flock/AirTag/RemoteID, LAN IPs, CAN IDs/FPS, Foxhunt bar), and triggers a pulsing inverted **`4/4 AUTH CAPTURED!`** OLED + LED + Android haptic alert when all 4 EAPOL auth frames are obtained.
-- **Dedicated `CAN Bus` Category (Dormant Until Started — Header J3 `Pin 4` & `Pin 6`)**:
-  - Hardware ESP32-S3 TWAI (`CAN 2.0B`) on **`GPIO 4` (`TX`)** and **`GPIO 6` (`RX`)** leaving GNSS `GPIO 38`/`39` untouched; stays completely OFF until manually launched (`125/250/500/1000 kbps`, `TWAI_MODE_LISTEN_ONLY`, read-only Mode 01 OBD-II, explicit `CANH -> XCVR -> Pin 4` / `CANL -> XCVR -> Pin 6` pinout view ready for **CANable 2.0** / OBD-II).
-- **Interactive Wardrive Map Overlay (`Map` Tab) & KML / GPX Export**: Drop or load any WiGLE CSV, filter by OUI category on online OpenStreetMap/Leaflet with automatic zero-network **Offline Canvas Radar** fallback, view live Phone GPS, and export `.kml` (Google Earth / ATAK) or `.gpx`.
-- **Field Operations Add-Ons**: Haptic Geiger-Counter Foxhunt RSSI gauge, Watchlist (`/watchlist.txt`) + Off-Grid 915 MHz LoRa Sentry (`@status` auto-reply), 2.4 GHz 13-channel congestion chart, Stealth OLED Mode (stays awake on Pairing Lock), Low-Battery Safe Flush watchdog, One-Tap Field Profiles, and Share Session ZIP.
+- **Worldwide Stationary & Vehicle-Mounted FLOCK / ALPR / LPRD Proximity Alarm (`fh_flock_alarm.cpp` + `FlockAlarmController.java`)**:
+  - Always-on passive detection across **ALL** active BLE and Wi-Fi scan modes (`sniffbt -t flock`, `sniffbt`, `recon ble`, `wardrive`, `scanall`, `scanap`, `sniffprobe`, `sniffbeacon`, `remoteid`) covering stationary pole units **and** mobile patrol-car systems worldwide: **Flock Safety** (Falcon, Sparrow, Condor, Raven, Wing/Mobile, Penguin Battery), **Axon** (Fleet, Signal, BodyWorn), **Motorola / Vigilant / WatchGuard** (M500, L5M, L5F, CarDetector, 4RE), **Genetec AutoVu** (SharpZ3, SharpV), **Leonardo / ELSAG** (MPH-900, VPH-900), **Rekor / Neology / PIPS**, **Jenoptik / Vector / Kapsch / Vitronic / PoliScan / Gatso / Tattile / Survision / AeroRanger / Redflex / Acusensus**, and generic ALPR/ANPR/LPRD signatures.
+  - **Unmistakable Hardware + Phone Alerting**: Triggers a ~9 Hz **strobing white LED (`GPIO 35`)** + full-screen **flashing/inverting `!! FLOCK !!` / `!! CAR LPR !!` OLED takeover** (waking even from Stealth Mode) + persistent flashing Android top banner across all 5 tabs with **repeating radar audio ping + intense phone haptics**.
+  - **10-Second Repeating Auto-Clear + Non-Freezing Mute**: Keeps repeating continuously for as long as a unit stays nearby (e.g., following patrol car) and auto-clears automatically 10 s after it falls out of range (`fh flock_hold <5-60>`). Tap **`MUTE LED+SFX`** on Android (or tap Heltec **PRG** / run `fh flock_mute 1`) to silence the strobing LED and phone radar/haptics **while keeping the OLED alert flashing**. Includes **`fh flock_test`** (and **`Test Flock Alarm`** button) for instant desk testing.
+- **Full Offline 46,500+ IEEE OUI MAC Lookup (`LocalOuiDatabase.java` + Expanded Heltec `oui_db.cpp`)**:
+  - Bundles **46,521 official IEEE MA-L / MA-M / MA-S / IAB vendor assignments** (`assets/oui_ieee.tsv.gz`) inside the Android APK plus worldwide ALPR/Drone/IoT model profiles — resolves any MAC/OUI instantly offline, merges Heltec `/oui_db.csv` custom overrides + Protected IoT status, echoes `[OUI]` results in the Console, and enriches scanned target lists automatically.
+- **BLE Stability & Console Polish**:
+  - Fixed **`sniffbt -t airtag`** reboot/crash (doubled NimBLE host task stack `4 KB -> 8 KB`, zero-initialized `AirTag` fields, capped list growth) and fixed latent `sniffbt -t flipper` short-packet underflow crash (`len >= 4` guard).
+  - Eliminated 1-second NimBLE stop/clear thrashing on Heltec (continuous zero-blind-gap scanning), fixed missing headless BLE console newlines (`recon ble`, `sniffbt`, `airtag`), and silenced ±1% ADC battery jitter console spam.
+- **Built on `v3.0.0` Concurrent NimBLE + 4-Digit OLED PIN + Zero-Drop JSON**:
+  - Simultaneous NimBLE Peripheral (Android GATT) + Observer (`NimBLEScan`) with zero BLE disconnects, hardware-TRNG 4-digit boot Pairing Lock PIN, atomic `16 KB` BLE JSON framing + auto-saved `scan_results_*.json` (**Inspect** 5/page), `[RNS]` serial diagnostics, custom `2FA -> AUTOMATION` OLED boot animation, 3 s auto-return Status screen, `4/4` Auth alert, dormant-until-started **CAN Bus (`Pin 4`/`Pin 6`)**, **Wardrive Map Overlay (KML/GPX)**, Haptic Foxhunt, Watchlist + 915 MHz LoRa Sentry, and conflict-free `/portals/`.
 
 ---
 
 ## Core Platform Capabilities
 
 - **Animated Icon OLED Carousel (9 Categories)**: Smooth right-to-left 24×24 monochrome icon + label transitions across **`WarDriver`**, **`WiFi`**, **`Bluetooth`**, **`Portals`**, **`LoRa RNS`**, **`MAC Lookup`**, **`Macros`**, **`CAN Bus`**, and **`System`**, mirrored bidirectionally with the Android **Live OLED Mirror Strip**.
-- **Local Heltec OUI Vendor/Model Database & Protected IoT Sensor Guardrail**: Curated `PROGMEM` IEEE OUI database + extensible LittleFS `/oui_db.csv` (importable from GitHub CSVs over BLE) + `/protected_macs.txt` guardrail marking owned IoT sensors `[PROTECTED]` across both OLED and Android.
+- **Offline 46.5k IEEE + Local Heltec OUI Database & Protected IoT Guardrail**: Instant 46,521-entry offline IEEE OUI lookup in Android + expanded Heltec `PROGMEM` OUI table + LittleFS `/oui_db.csv` + `/protected_macs.txt` guardrail marking owned IoT sensors `[PROTECTED]` across both OLED and Android.
 - **Conflict-Free Captive Portal & `/portals/` Directory**: Dedicated LittleFS `/portals/` folder seeded with a benign `/portals/lab_status.html` connectivity check, phone-to-Heltec `.html` BLE uploader, and automatic Wi-Fi/CSI/Recon/Reticulum-UDP handoff on start/stop.
 - **Phone-GPS WiGLE 1.4 Wardriving & Phone-Local Logging**: Automatic BLE auto-linking, 1 Hz Android GPS foreground service paired with Heltec `sniffbeacon`, phone-local `.csv`/`.json`/`.log`/`.pcap` storage (`Downloads/FIELDHUB/`), and RAM double-buffered auto-pulled PCAP captures.
 - **915 MHz US Band Reticulum LoRa**: `microReticulum` + `RadioLib` on SX1262 + KCT8103L FEM (`902–928 MHz`, default `915.0 MHz`, BW `125 kHz`, SF `8`, CR `5`, `2 dBm`), plus optional Wi-Fi STA UDP bridging.
@@ -57,9 +51,10 @@ Download the latest release assets from **[GitHub Releases](https://github.com/a
    esptool --chip esp32s3 --baud 921600 write_flash 0x0 FIELDHUB_Heltec_merged_0x0.bin
    ```
    *(Or flash directly from Chrome/Edge using [esptool-js](https://espressif.github.io/esptool-js/) at address `0x0`.)*
-2. **Install the Android Companion App**: Install `FIELDHUB-v3.0.0-android.apk` on Android 12+ (API 31+) and grant **Nearby Devices** and **Fine Location** permissions.
+2. **Install the Android Companion App**: Install `FIELDHUB-v3.0.1-android.apk` on Android 12+ (API 31+) and grant **Nearby Devices** and **Fine Location** permissions.
 3. **Power On & Pair with 4-Digit OLED PIN**: Watch the `2FA -> AUTOMATION` OLED boot animation finish into the **`PAIRING LOCK`** screen showing a random 4-digit PIN, open the **FIELDHUB** app, enter the 4-digit code when prompted, and confirm **`BLE OK`** turns green with the **Live OLED Mirror Strip** synced in real time.
-4. **Enable LoRa (Optional)**: Attach a **915 MHz LoRa antenna first**, then open **LoRa RNS** to enable the radio and save/reboot.
+4. **Bench-Test Flock Alarm & MAC Lookup**: Open **Bluetooth -> Test Flock Alarm** (or run `fh flock_test`) to verify the strobing LED, flashing OLED, radar SFX, phone haptics, **`MUTE LED+SFX`** (keeps OLED flashing!), and 10 s auto-clear; open **MACs** to look up any MAC against 46,521+ offline IEEE vendors.
+5. **Enable LoRa (Optional)**: Attach a **915 MHz LoRa antenna first**, then open **LoRa RNS** to enable the radio and save/reboot.
 
 ---
 

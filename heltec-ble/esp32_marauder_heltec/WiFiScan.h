@@ -352,10 +352,10 @@ struct MacEntry {
 struct AirTag {
     String mac;                  // MAC address of the AirTag
     std::vector<uint8_t> payload; // Payload data
-    uint16_t payloadSize;
-    bool selected;
-    int8_t rssi;
-    uint32_t last_seen;
+    uint16_t payloadSize = 0;
+    bool selected = false;
+    int8_t rssi = 0;
+    uint32_t last_seen = 0;
     bool is_airtag   = false;
     bool is_fmna     = false;
     bool is_dult     = false;

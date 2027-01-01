@@ -3,6 +3,7 @@
 #include "fh_canbus.h"
 #include "fh_wifi_bridge.h"
 #include "fh_watchlist.h"
+#include "fh_flock_alarm.h"
 #include "oled_icons.h"
 #include "oui_db.h"
 #include "configs.h"
@@ -1107,6 +1108,11 @@ static void serviceButton() {
       if (!fieldhubIsSessionAuthed()) {
         fhCarouselShowToast("Enter PIN in APK", 1600);
         fhForceRedraw = true;
+      } else if (fhFlockIsActive()) {
+        // Quick PRG tap while Flock/LPRD alarm is active toggles LED+Sound Mute (OLED keeps flashing!)
+        bool nextMute = !fhFlockIsMuted();
+        fhFlockSetMuted(nextMute);
+        fhForceRedraw = true;
       } else {
         uint32_t heldMs = now - downAt;
         if (heldMs >= 600) {
@@ -1181,6 +1187,67 @@ static void drawMajorAuthAlert(uint32_t now) {
   String s3 = "ALL 4 PKTS OK (#" + String(fhAuthTotal) + ")";
   int s3w = fhOled.getStrWidth(s3.c_str());
   fhOled.drawStr((128 - s3w) / 2, 58, s3.c_str());
+
+  fhOled.setDrawColor(1);
+  fhOled.sendBuffer();
+}
+
+static void drawFlockProximityAlert(uint32_t now) {
+  FhFlockSnapshot snap = fhFlockGetSnapshot();
+  bool invert = ((now / 220) % 2) == 0;
+  bool altHdr = ((now / 880) % 2) == 1;
+
+  fhOled.clearBuffer();
+  if (invert) {
+    fhOled.setDrawColor(1);
+    fhOled.drawBox(0, 0, 128, 64);
+    fhOled.setDrawColor(0);
+  } else {
+    fhOled.setDrawColor(1);
+    fhOled.drawFrame(0, 0, 128, 64);
+    fhOled.drawFrame(2, 2, 124, 60);
+  }
+
+  // Flashing giant banner (ALWAYS flashes on OLED even when LED+Sound are muted!)
+  fhOled.setFont(u8g2_font_7x13B_tf);
+  bool isVehicle = (strstr(snap.kind, "CAR") != nullptr ||
+                    strstr(snap.kind, "FLEET") != nullptr ||
+                    strstr(snap.kind, "VIGILANT") != nullptr);
+  const char* hdr = altHdr ? (isVehicle ? "!! CAR LPR !!" : "!! LPRD NEAR !!")
+                           : "!! FLOCK !!";
+  int hw = fhOled.getStrWidth(hdr);
+  fhOled.drawStr((128 - hw) / 2, 17, hdr);
+
+  // Unit classification + radio + RSSI
+  fhOled.setFont(u8g2_font_6x10_tf);
+  String line1 = String(snap.kind) + " " + String((int)snap.rssi) + "dB";
+  if (line1.length() > 20) line1 = line1.substring(0, 20);
+  int l1w = fhOled.getStrWidth(line1.c_str());
+  fhOled.drawStr((128 - l1w) / 2, 30, line1.c_str());
+
+  // Label or MAC address
+  fhOled.setFont(u8g2_font_5x8_tf);
+  String detail = String(snap.label);
+  if (!detail.length() || detail == String(snap.mac)) {
+    detail = String("[") + snap.radio + "] " + snap.mac;
+  } else {
+    detail = String("[") + snap.radio + "] " + detail;
+  }
+  if (detail.length() > 23) detail = detail.substring(0, 23);
+  int dw = fhOled.getStrWidth(detail.c_str());
+  fhOled.drawStr((128 - dw) / 2, 41, detail.c_str());
+
+  // Signal proximity bar + countdown (with MUTE badge when LED/sound silenced)
+  int pct = constrain(map((int)snap.rssi, -95, -35, 8, 100), 8, 100);
+  fhOled.drawFrame(6, 46, 116, 6);
+  int fillW = (112 * pct) / 100;
+  if (fillW > 0) fhOled.drawBox(8, 48, fillW, 2);
+
+  String foot = snap.muted
+      ? ("MUTE(OLED) CLR:" + String((unsigned long)snap.remSec) + "s")
+      : ("PRG:Mute  CLR:" + String((unsigned long)snap.remSec) + "s");
+  int fw = fhOled.getStrWidth(foot.c_str());
+  fhOled.drawStr((128 - fw) / 2, 61, foot.c_str());
 
   fhOled.setDrawColor(1);
   fhOled.sendBuffer();
@@ -1444,6 +1511,12 @@ static void drawCarousel() {
     return;
   }
 
+  // Next highest priority: Active FLOCK / ALPR / LPRD Proximity Alarm (NEVER stops on mute!)
+  if (fhFlockIsActive()) {
+    drawFlockProximityAlert(now);
+    return;
+  }
+
   // Pairing Lock: sit idle showing random 4-digit auth code until APK passes it
   if (!fieldhubIsSessionAuthed()) {
     drawPairingLockScreen(now);
@@ -1599,7 +1672,14 @@ void fhCarouselService() {
   if (!fhOledPresent) return;
 
   // 3-second auto-return from carousel menus back to Live Status Display Screen
-  if (!fhStatusView && !fhAnimActive && now >= fhAuthAlertUntil) {
+  bool flockOn = fhFlockIsActive();
+  if (flockOn && fhPowerSaved) {
+    fhOled.setPowerSave(0);
+    fhPowerSaved = false;
+    fhForceRedraw = true;
+  }
+
+  if (!fhStatusView && !fhAnimActive && !flockOn && now >= fhAuthAlertUntil) {
     uint32_t timeout = fhCanPinoutView ? FH_CAN_PINOUT_MS : FH_AUTO_STATUS_MS;
     if (now - fhLastActivityMs >= timeout) {
       fhCanPinoutView = false;
@@ -1608,9 +1688,9 @@ void fhCarouselService() {
     }
   }
 
-  // Stealth OLED mode: power down panel once 3s idle window & alerts expire (never while Pairing Lock PIN is shown)
+  // Stealth OLED mode: power down panel once 3s idle window & alerts expire (never while Pairing Lock PIN or Flock alarm is active)
   if (fhStealthMode && fieldhubIsSessionAuthed()) {
-    bool alertActive = (now < fhAuthAlertUntil) || (now < fhToastUntil);
+    bool alertActive = (now < fhAuthAlertUntil) || (now < fhToastUntil) || flockOn;
     bool recentInput = (now - fhLastActivityMs) < FH_AUTO_STATUS_MS;
     if (!alertActive && !recentInput) {
       if (!fhPowerSaved) {
@@ -1621,7 +1701,7 @@ void fhCarouselService() {
     }
   }
 
-  uint32_t interval = fhAnimActive ? 25 : ((now < fhAuthAlertUntil) ? 110 : 350);
+  uint32_t interval = fhAnimActive ? 25 : ((now < fhAuthAlertUntil || flockOn) ? 110 : 350);
   if (fhForceRedraw || (now - lastDraw >= interval)) {
     fhForceRedraw = false;
     lastDraw = now;

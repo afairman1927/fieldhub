@@ -5,6 +5,7 @@
 #include "fh_wifi_bridge.h"
 #include "fh_canbus.h"
 #include "fh_watchlist.h"
+#include "fh_flock_alarm.h"
 #include "oui_db.h"
 #include "net.h"
 #include "WiFiScan.h"
@@ -44,7 +45,7 @@ extern LinkedList<IPAddress>* ipList;
 extern LinkedList<ProbeReqSsid>* probe_req_ssids;
 
 static constexpr int FH_MACRO_SLOTS = 6;
-static const char* FH_FW_VERSION = "v3.0.0";
+static const char* FH_FW_VERSION = "v3.0.1";
 
 CliIO cliIO;
 
@@ -375,6 +376,9 @@ static void emitStatusJson(bool forceEmit = false) {
   j += ",\"watchCount\":" + String((unsigned)fhWatchCount());
   j += ",\"sentryOn\":" + String(fhSentryEnabled() ? "true" : "false");
   j += ",\"sentryPeer\":" + jsonStr(fhSentryPeer());
+  j += ",\"flockActive\":" + String(fhFlockIsActive() ? "true" : "false");
+  j += ",\"flockMuted\":" + String(fhFlockIsMuted() ? "true" : "false");
+  j += ",\"flockHold\":" + String((unsigned long)fhFlockHoldSec());
   j += ",\"focus\":" + jsonStr(fhFocusedTarget);
   j += ",\"batPct\":" + String(batPct);
   j += ",\"batMv\":" + String(batMv);
@@ -1134,11 +1138,34 @@ static void handleControlCommand(const String& raw) {
     } else {
       fhCanEmitJson();
     }
+  } else if (verb == "flock_mute") {
+    bool mute = (args.length() == 0) ? !fhFlockIsMuted() : (args.toInt() != 0);
+    fhFlockSetMuted(mute);
+    cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"flock_mute\",\"muted\":" + String(mute ? "true" : "false") + "}");
+    emitStatusJson();
+  } else if (verb == "flock_hold") {
+    long sec = args.toInt();
+    if (sec < 5 || sec > 60) {
+      cliIO.sendCtrlLine("@FH:ERR:{\"cmd\":\"flock_hold\",\"msg\":\"Range 5-60 seconds\"}");
+      return;
+    }
+    fhFlockSetHoldSec((uint32_t)sec);
+    fhCarouselShowToast("Flock Hold " + String(sec) + "s");
+    cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"flock_hold\",\"sec\":" + String(sec) + "}");
+    emitStatusJson();
+  } else if (verb == "flock_test") {
+    fhFlockTriggerTest();
+    cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"flock_test\",\"holdSec\":" + String((unsigned long)fhFlockHoldSec()) + "}");
+  } else if (verb == "flock_clear") {
+    fhFlockClearNow(true);
+    cliIO.sendCtrlLine("@FH:ACK:{\"cmd\":\"flock_clear\"}");
+    emitStatusJson();
   } else if (verb == "stop") {
     fhMacroQueue = "";
     abortDownload();
     fhBtAutoStopAt = 0;
     fhCanStop();
+    fhFlockClearNow(true);
     if (recon_obj.active()) recon_obj.stop();
     #if defined(HAS_CSI_MOTION)
       if (csi_motion_obj.active()) csi_motion_obj.stop();
@@ -1245,6 +1272,7 @@ static void stopAllFirmwareScans() {
   abortDownload();
   fhUploadAbort();
   fhCanStop();
+  fhFlockClearNow(true);
   if (recon_obj.active()) recon_obj.stop();
   #if defined(HAS_CSI_MOTION)
     if (csi_motion_obj.active()) csi_motion_obj.stop();
@@ -1304,7 +1332,7 @@ void fieldhubUiBegin() {
   cliIO.println("[FIELDHUB] Pairing Auth PIN: " + fhAuthPin + " (boot " + fhBootId + ")");
 
   fhPrefs.begin("fh-ui", false);
-  // One-time migration: v2.0.1 defaults BT scans to untimed (0 = seamless Wi-Fi bridge unless --dur given)
+  // One-time migration: v2.0.1 defaults BT scans to untimed (0 = live concurrent BLE unless --dur given)
   if (!fhPrefs.getBool("v201_bt0", false)) {
     fhBtDefaultTimerSec = 0;
     fhPrefs.putUInt("bt_timer", 0);
@@ -1330,10 +1358,11 @@ void fieldhubUiBegin() {
     fhPrefs.putString("c5", "csimotion\nwait 20000\nstopscan");
   }
 
-  cliIO.println(F("[FIELDHUB] Init portals/CAN/watchlist..."));
+  cliIO.println(F("[FIELDHUB] Init portals/CAN/watchlist/LPRD..."));
   fhPortalSyncBegin();
   fhCanBegin();
   fhWatchlistBegin();
+  fhFlockAlarmBegin();
 
   // Start BLE BEFORE OLED init/animation so the Android companion app ALWAYS connects immediately
   cliIO.println(F("[FIELDHUB] Starting BLE server (FIELDHUB)..."));
@@ -1449,6 +1478,7 @@ void fieldhubUiService() {
   fhWifiBridgeService();
   fhCanService();
   fhWatchlistService();
+  fhFlockAlarmService();
   fhCarouselService();
   serviceInput();
   serviceMacros();
@@ -1534,7 +1564,7 @@ void fieldhubUiService() {
   }
 
   #ifdef HELTEC_LED_PIN
-    if (now - lastLed >= 1000) {
+    if (!fhFlockIsActive() && (now - lastLed >= 1000)) {
       lastLed = now;
       bool ledEn = settings_obj.loadSetting<bool>("EnableLED");
       bool active = (wifi_scan_obj.currentScanMode != WIFI_SCAN_OFF) || fhDlActive || fhUploadActive() || fhCanIsActive();
