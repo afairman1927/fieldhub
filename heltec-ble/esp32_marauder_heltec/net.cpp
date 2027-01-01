@@ -207,8 +207,39 @@ static RNS::Interface wifiIface({RNS::Type::NONE});
 static RNS::Identity identity({RNS::Type::NONE});
 static RNS::Destination inbox({RNS::Type::NONE});
 
+extern String fhBuildCompactTelemetryLine();
+extern String fhSentryPeer();
+
 static void onPacket(const RNS::Bytes& data, const RNS::Packet&) {
-  addMsg("in", "", cleanText(data.data(), data.size(), MAX_TEXT), "received");
+  String text = cleanText(data.data(), data.size(), MAX_TEXT);
+  addMsg("in", "", text, "received");
+
+  String low = text;
+  low.trim();
+  low.toLowerCase();
+  if (low == "@status" || low == "status?" || low == "fh status") {
+    String replyPeer = fhSentryPeer();
+    if (replyPeer.length() != 32) {
+      Lock l;
+      uint32_t newestAt = 0;
+      for (auto& p : peers) {
+        if (p.at > newestAt && p.hash.length() == 32) {
+          newestAt = p.at;
+          replyPeer = p.hash;
+        }
+      }
+    }
+    if (replyPeer.length() == 32) {
+      String reply = fhBuildCompactTelemetryLine();
+      if (reply.length() > MAX_TEXT) reply = reply.substring(0, MAX_TEXT);
+      Lock l;
+      if (!reqSend) {
+        reqSendHash = replyPeer;
+        reqSendText = reply;
+        reqSend = true;
+      }
+    }
+  }
 }
 
 static void loadIdentity() {

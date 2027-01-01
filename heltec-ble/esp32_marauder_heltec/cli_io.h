@@ -7,6 +7,9 @@
 #include <Arduino.h>
 #include <NimBLECharacteristic.h>
 
+bool fhWifiBridgeClientConnected();
+size_t fhWifiBridgeWrite(const uint8_t* data, size_t len);
+
 class CliIO : public Stream {
   public:
     NimBLECharacteristic* outChar = nullptr;
@@ -142,11 +145,18 @@ class CliIO : public Stream {
       return n;
     }
 
-    // Drain queued CONSOLE and CTRL bytes over BLE (call from Core 1 loop() only).
+    // Drain queued CONSOLE and CTRL bytes over BLE (or over Wi-Fi SoftAP bridge while BLE is suspended).
+    // Call from Core 1 loop() only.
     void flush() override {
-      if (!linked || suspended) return;
-      if (ctrlChar) drainRing(ctrlBuf, sizeof(ctrlBuf), ctrlHead, ctrlTail, ctrlChar, 4);
-      if (outChar)  drainRing(outBuf,  sizeof(outBuf),  outHead,  outTail,  outChar,  3);
+      if (linked && !suspended) {
+        if (ctrlChar) drainRing(ctrlBuf, sizeof(ctrlBuf), ctrlHead, ctrlTail, ctrlChar, 4);
+        if (outChar)  drainRing(outBuf,  sizeof(outBuf),  outHead,  outTail,  outChar,  3);
+        return;
+      }
+      if (suspended && fhWifiBridgeClientConnected()) {
+        drainLinesToWifi(ctrlBuf, sizeof(ctrlBuf), ctrlHead, ctrlTail, 8);
+        drainLinesToWifi(outBuf,  sizeof(outBuf),  outHead,  outTail,  8);
+      }
     }
 
     void clearPendingBle() {
@@ -157,6 +167,31 @@ class CliIO : public Stream {
     }
 
   private:
+    void drainLinesToWifi(uint8_t* ring, size_t cap, volatile size_t& head, volatile size_t& tail, int maxLines) {
+      uint8_t line[512];
+      for (int l = 0; l < maxLines; l++) {
+        size_t n = 0;
+        bool hasNewline = false;
+        portENTER_CRITICAL(&mux);
+        size_t scan = head;
+        while (scan != tail && n < sizeof(line) - 1) {
+          uint8_t b = ring[scan];
+          scan = (scan + 1) % cap;
+          line[n++] = b;
+          if (b == '\n') { hasNewline = true; break; }
+        }
+        if (hasNewline || n == sizeof(line) - 1) {
+          head = scan;
+        } else {
+          n = 0;
+        }
+        portEXIT_CRITICAL(&mux);
+        if (!n) break;
+        if (!hasNewline) line[n++] = '\n';
+        fhWifiBridgeWrite(line, n);
+      }
+    }
+
     void drainRing(uint8_t* ring, size_t cap, volatile size_t& head, volatile size_t& tail,
                    NimBLECharacteristic* ch, int maxPackets) {
       uint8_t pkt[200];

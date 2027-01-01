@@ -102,12 +102,15 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         MaterialButton btnRefresh = actionBtn(ctx, "Refresh All", R.color.fh_primary);
         btnRefresh.setOnClickListener(v -> {
             ble.refreshLocalFiles();
-            if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+            if (ble.isLinked()) {
                 ble.sendControl("fh status");
                 ble.sendControl("fh files");
             }
         });
+        MaterialButton btnZip = actionBtn(ctx, "Share Session ZIP", R.color.fh_green);
+        btnZip.setOnClickListener(v -> exportAndShareSessionZip());
         hdrRow.addView(btnRefresh);
+        hdrRow.addView(btnZip);
         settingsCard.addView(hdrRow);
         root.addView(settingsCard);
 
@@ -176,6 +179,28 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
         return scroll;
     }
 
+    private void exportAndShareSessionZip() {
+        Context ctx = requireContext();
+        List<FieldhubModels.LocalLogFile> files = ble.getLocalLogger().listLocalFiles();
+        if (files.isEmpty()) {
+            Toast.makeText(ctx, "No local captures to bundle yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            File zip = ExportHelper.createSessionZip(ble.getLocalLogger().getStorageDir(), files);
+            ble.getLocalLogger().exportToDownloads(zip, "application/zip");
+            ble.refreshLocalFiles();
+            Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".fileprovider", zip);
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("application/zip");
+            intent.putExtra(Intent.EXTRA_STREAM, uri);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(intent, "Share FIELDHUB Session ZIP"));
+        } catch (Exception e) {
+            Toast.makeText(ctx, "ZIP export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override
     public void onStart() {
         super.onStart();
@@ -211,13 +236,13 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
             else scanCount++;
         }
         tvPhoneSummary.setText(String.format(Locale.US,
-                "%d files (%s) · %d wardrives · %d scan logs · %d PCAPs",
+                "%d files (%s) · %d wardrives · %d logs/exports · %d PCAPs",
                 files.size(), formatBytes(totalBytes), wdCount, scanCount, pcapCount));
 
         localFilesBox.removeAllViews();
         if (files.isEmpty()) {
             TextView empty = bodyText(ctx,
-                    "No local captures yet.\nStart Phone-GPS Wardrive or run any Wi-Fi scan on the Console tab.");
+                    "No local captures yet.\nStart Phone-GPS Wardrive or run any Wi-Fi/CAN scan on the Console tab.");
             empty.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
             localFilesBox.addView(empty);
             return;
@@ -234,9 +259,11 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
             row.setLayoutParams(rlp);
 
             String tag = "wardrive".equals(lf.kind) ? "[WARDRIVE CSV] "
-                    : "pcap".equals(lf.kind) ? "[PCAP] " : "[SCAN LOG] ";
+                    : "pcap".equals(lf.kind) ? "[PCAP] "
+                    : "export".equals(lf.kind) ? "[MAP/ZIP] "
+                    : "can".equals(lf.kind) ? "[CAN LOG] " : "[SCAN LOG] ";
             int tagColor = "wardrive".equals(lf.kind) ? R.color.fh_green
-                    : "pcap".equals(lf.kind) ? R.color.fh_amber : R.color.fh_primary;
+                    : ("pcap".equals(lf.kind) || "can".equals(lf.kind)) ? R.color.fh_amber : R.color.fh_primary;
 
             TextView tvName = new TextView(ctx);
             tvName.setText(tag + lf.name);
@@ -255,7 +282,17 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
             LinearLayout btns = new LinearLayout(ctx);
             btns.setOrientation(LinearLayout.HORIZONTAL);
 
-            if (!"pcap".equals(lf.kind)) {
+            if ("wardrive".equals(lf.kind) && lf.name.toLowerCase(Locale.US).endsWith(".csv")) {
+                MaterialButton btnMap = smallActionBtn(ctx, "Map", R.color.fh_green);
+                btnMap.setOnClickListener(v -> {
+                    if (getActivity() instanceof MainActivity) {
+                        ((MainActivity) getActivity()).openCsvOnMap(new File(lf.path));
+                    }
+                });
+                btns.addView(btnMap);
+            }
+
+            if (!"pcap".equals(lf.kind) && !lf.name.toLowerCase(Locale.US).endsWith(".zip")) {
                 MaterialButton btnView = smallActionBtn(ctx, "View", R.color.fh_surface);
                 btnView.setOnClickListener(v -> showPreviewDialog(lf));
                 btns.addView(btnView);
@@ -265,7 +302,7 @@ public class CapturesFragment extends Fragment implements FieldhubBleManager.Lis
             btnShare.setOnClickListener(v -> shareLocalFile(lf));
             btns.addView(btnShare);
 
-            MaterialButton btnDl = smallActionBtn(ctx, "Downloads", R.color.fh_green);
+            MaterialButton btnDl = smallActionBtn(ctx, "Downloads", R.color.fh_primary_dark);
             btnDl.setOnClickListener(v -> {
                 String mime = "wardrive".equals(lf.kind) ? "text/csv"
                         : "pcap".equals(lf.kind) ? "application/octet-stream" : "text/plain";

@@ -24,6 +24,7 @@ public final class OledIconMapper {
             case "stop":      return R.drawable.ic_fh_stop;
             case "back":      return R.drawable.ic_fh_back;
             case "announce":  return R.drawable.ic_fh_announce;
+            case "canbus":    return R.drawable.ic_fh_canbus;
             default:          return R.drawable.ic_fh_wardriver;
         }
     }

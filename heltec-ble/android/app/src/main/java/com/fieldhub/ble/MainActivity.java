@@ -1,9 +1,13 @@
 package com.fieldhub.ble;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.ImageView;
@@ -21,15 +25,16 @@ import androidx.fragment.app.Fragment;
 import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * FIELDHUB companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
- * Hosts a persistent status + STOP bar, Live Heltec OLED Mirror Strip (with right-to-left
- * slide animation and remote controls), bidirectional Heltec <-> APK navigation sync,
- * and 4 tabs: Tools/Console, LoRa RNS, Captures (Phone-Local), and GPS / System.
+ * FIELDHUB v2.0.0 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
+ * Hosts persistent status + STOP bar, Live Heltec OLED Mirror Strip (right-to-left
+ * slide animation + remote PRG controls), BLE <-> SoftAP Wi-Fi BT bridge state,
+ * haptic 4/4 Auth & Watchlist alerts, and 5 tabs: Console, Map, LoRa RNS, Captures, System.
  */
 public class MainActivity extends AppCompatActivity implements FieldhubBleManager.Listener {
 
@@ -54,6 +59,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private boolean suppressNavSync = false;
 
     private ConsoleFragment consoleFragment;
+    private MapFragment mapFragment;
     private Fragment reticulumFragment;
     private Fragment capturesFragment;
     private Fragment telemetryFragment;
@@ -62,6 +68,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private FieldhubModels.DeviceStatus lastDeviceStatus = new FieldhubModels.DeviceStatus();
     private FieldhubModels.PhoneGpsState lastPhoneGps = new FieldhubModels.PhoneGpsState();
     private FieldhubModels.LoggingState lastLogging = new FieldhubModels.LoggingState();
+    private int lastBtCountdownSec = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -94,11 +101,12 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         btnReconnect.setOnClickListener(v -> ensurePermsAndConnect(true));
         btnStopAll.setOnClickListener(v -> {
             ble.stopAllScans();
-            Toast.makeText(this, "Stopped scan / logging", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Stopped scan / CAN / logging", Toast.LENGTH_SHORT).show();
         });
 
         if (savedInstanceState == null) {
             consoleFragment = new ConsoleFragment();
+            mapFragment = new MapFragment();
             reticulumFragment = new ReticulumFragment();
             capturesFragment = new CapturesFragment();
             telemetryFragment = new TelemetryFragment();
@@ -106,12 +114,15 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
                     .add(R.id.fragment_container, telemetryFragment, "telemetry").hide(telemetryFragment)
                     .add(R.id.fragment_container, capturesFragment, "captures").hide(capturesFragment)
                     .add(R.id.fragment_container, reticulumFragment, "reticulum").hide(reticulumFragment)
+                    .add(R.id.fragment_container, mapFragment, "map").hide(mapFragment)
                     .add(R.id.fragment_container, consoleFragment, "console")
                     .commit();
             activeFragment = consoleFragment;
         } else {
             Fragment c = getSupportFragmentManager().findFragmentByTag("console");
             consoleFragment = (c instanceof ConsoleFragment) ? (ConsoleFragment) c : new ConsoleFragment();
+            Fragment m = getSupportFragmentManager().findFragmentByTag("map");
+            mapFragment = (m instanceof MapFragment) ? (MapFragment) m : new MapFragment();
             reticulumFragment = getSupportFragmentManager().findFragmentByTag("reticulum");
             capturesFragment = getSupportFragmentManager().findFragmentByTag("captures");
             telemetryFragment = getSupportFragmentManager().findFragmentByTag("telemetry");
@@ -119,7 +130,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
             if (capturesFragment == null) capturesFragment = new CapturesFragment();
             if (telemetryFragment == null) telemetryFragment = new TelemetryFragment();
             activeFragment = consoleFragment;
-            for (Fragment f : new Fragment[]{consoleFragment, reticulumFragment, capturesFragment, telemetryFragment}) {
+            for (Fragment f : new Fragment[]{consoleFragment, mapFragment, reticulumFragment, capturesFragment, telemetryFragment}) {
                 if (f.isAdded() && !f.isHidden()) {
                     activeFragment = f;
                     break;
@@ -132,28 +143,35 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
             int id = item.getItemId();
             if (id == R.id.nav_console) {
                 switchFragment(consoleFragment);
-                if (!suppressNavSync && ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                if (!suppressNavSync && ble.isLinked()) {
                     ble.sendUiNav(consoleFragment.getActiveCategoryId(), -1);
+                }
+                return true;
+            } else if (id == R.id.nav_map) {
+                switchFragment(mapFragment);
+                if (!suppressNavSync && ble.isLinked()) {
+                    ble.sendUiToast("Wardrive Map");
                 }
                 return true;
             } else if (id == R.id.nav_reticulum) {
                 switchFragment(reticulumFragment);
-                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                if (ble.isLinked()) {
                     ble.sendControl("fh net");
+                    ble.sendControl("fh watchlist");
                     if (!suppressNavSync) ble.sendUiNav("lora", -1);
                 }
                 return true;
             } else if (id == R.id.nav_captures) {
                 switchFragment(capturesFragment);
                 ble.refreshLocalFiles();
-                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                if (ble.isLinked()) {
                     ble.sendControl("fh files");
                     if (!suppressNavSync) ble.sendUiToast("Viewing Captures");
                 }
                 return true;
             } else if (id == R.id.nav_telemetry) {
                 switchFragment(telemetryFragment);
-                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                if (ble.isLinked()) {
                     ble.sendControl("fh status");
                     if (!suppressNavSync) ble.sendUiNav("system", -1);
                 }
@@ -172,7 +190,17 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         activeFragment = target;
     }
 
-    /** Request fine location (and optional notification perm) then launch Phone-GPS Wardriving. */
+    /** Open any local Wardrive CSV directly on the Map Overlay tab. */
+    public void openCsvOnMap(File csvFile) {
+        if (csvFile == null || !csvFile.exists() || mapFragment == null) return;
+        if (bottomNav != null) {
+            bottomNav.setSelectedItemId(R.id.nav_map);
+        } else {
+            switchFragment(mapFragment);
+        }
+        mapFragment.loadCsvFile(csvFile);
+    }
+
     public void requestLocationAndStartWardrive() {
         if (hasFineLocation()) {
             ble.startPhoneWardrive();
@@ -181,7 +209,6 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         requestLocationPerms(REQ_LOC_WARDRIVE);
     }
 
-    /** Request fine location permission then enable live Phone GPS tracking. */
     public void requestLocationAndEnablePhoneGps() {
         if (hasFineLocation()) {
             ble.setManualPhoneGps(true);
@@ -266,21 +293,20 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     public void onUiSynced(FieldhubModels.UiSyncState u) {
         if (oledCardSlot == null) return;
 
-        // Animate right-to-left slide whenever the displayed OLED card changes
-        String key = u.catId + "|" + u.inSub + "|" + u.sub + "|" + u.item + "|" + u.icon;
+        String key = u.catId + "|" + u.inSub + "|" + u.sub + "|" + u.item + "|" + u.icon + "|" + u.telView;
         boolean changed = !key.equals(lastOledRenderKey);
         lastOledRenderKey = key;
 
         ivOledIcon.setImageResource(OledIconMapper.resolve(u.icon));
         int tintColor = "stop".equals(u.icon) ? R.color.fh_red
                 : ("shield".equals(u.icon) || "play".equals(u.icon) ? R.color.fh_green
-                : ("announce".equals(u.icon) ? R.color.fh_amber : R.color.fh_primary));
+                : ("announce".equals(u.icon) || "canbus".equals(u.icon) ? R.color.fh_amber : R.color.fh_primary));
         ivOledIcon.setColorFilter(ContextCompat.getColor(this, tintColor));
         tvOledItem.setText(u.item);
 
         String pathText = u.inSub
-                ? String.format(Locale.US, "OLED · %s (%d/%d)", u.catLabel, u.sub + 1, Math.max(1, u.subCount))
-                : String.format(Locale.US, "OLED · Menu (%d/8)", u.cat + 1);
+                ? String.format(Locale.US, "OLED · %s (%d/%d)%s", u.catLabel, u.sub + 1, Math.max(1, u.subCount), u.stealth ? " · STEALTH" : "")
+                : String.format(Locale.US, "OLED · Menu (%d/%d)%s", u.cat + 1, Math.max(1, u.catCount), u.stealth ? " · STEALTH" : "");
         tvOledPath.setText(pathText);
 
         if (!u.toast.isEmpty()) {
@@ -304,12 +330,13 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
                     .start();
         }
 
-        // Bidirectional page mirror: if driven by Heltec PRG button ("board"), switch Android page to match!
+        // Bidirectional page mirror when driven by Heltec PRG button
         if ("board".equals(u.src) && u.seq > 0) {
             int targetNavId = R.id.nav_console;
-            if (u.tab == 1) targetNavId = R.id.nav_reticulum;
-            else if (u.tab == 2) targetNavId = R.id.nav_captures;
-            else if (u.tab == 3) targetNavId = R.id.nav_telemetry;
+            if (u.tab == 1) targetNavId = R.id.nav_map;
+            else if (u.tab == 2) targetNavId = R.id.nav_reticulum;
+            else if (u.tab == 3) targetNavId = R.id.nav_captures;
+            else if (u.tab == 4) targetNavId = R.id.nav_telemetry;
 
             if (bottomNav != null && bottomNav.getSelectedItemId() != targetNavId) {
                 suppressNavSync = true;
@@ -323,11 +350,54 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     }
 
     @Override
+    public void onAlertEvent(FieldhubModels.AlertEvent alert) {
+        if (alert == null) return;
+        triggerAlertHaptic(alert.type);
+        if ("auth_4of4".equals(alert.type)) {
+            new AlertDialog.Builder(this)
+                    .setTitle(alert.title)
+                    .setMessage("All 4 authentication handshake packets obtained!\n\n" + alert.detail)
+                    .setPositiveButton("Awesome", null)
+                    .show();
+        } else if ("low_bat".equals(alert.type)) {
+            new AlertDialog.Builder(this)
+                    .setTitle(alert.title)
+                    .setMessage(alert.detail)
+                    .setPositiveButton("OK", null)
+                    .show();
+        } else {
+            Toast.makeText(this, alert.title + " — " + alert.detail, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void triggerAlertHaptic(String type) {
+        try {
+            VibratorManager vm = getSystemService(VibratorManager.class);
+            if (vm == null) return;
+            Vibrator vib = vm.getDefaultVibrator();
+            if (vib == null || !vib.hasVibrator()) return;
+            if ("auth_4of4".equals(type)) {
+                vib.vibrate(VibrationEffect.createWaveform(new long[]{0, 120, 80, 120, 80, 260}, -1));
+            } else {
+                vib.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE));
+            }
+        } catch (Exception ignored) {}
+    }
+
+    @Override
     public void onRemoteWardriveRequested(boolean start) {
         if (start) {
             requestLocationAndStartWardrive();
         } else {
             ble.stopAllScans();
+        }
+    }
+
+    @Override
+    public void onBtCountdownTick(int remainingSec) {
+        lastBtCountdownSec = remainingSec;
+        if (ble.getConnState() == FieldhubBleManager.ConnState.BT_PAUSED && tvConnBadge != null) {
+            tvConnBadge.setText(remainingSec > 0 ? ("BT " + remainingSec + "s") : "BT Scan");
         }
     }
 
@@ -341,8 +411,13 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
                 color = R.color.fh_green;
                 btnReconnect.setText("Re-link");
                 break;
+            case WIFI_BRIDGE:
+                badge = "WiFi BT";
+                color = R.color.fh_green;
+                btnReconnect.setText("BLE");
+                break;
             case BT_PAUSED:
-                badge = "BT Scan";
+                badge = lastBtCountdownSec > 0 ? ("BT " + lastBtCountdownSec + "s") : "BT Scan";
                 color = R.color.fh_amber;
                 btnReconnect.setText("Scan");
                 break;
@@ -361,7 +436,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         }
         tvConnBadge.setText(badge);
         tvConnBadge.setTextColor(ContextCompat.getColor(this, color));
-        if (state != FieldhubBleManager.ConnState.CONNECTED) {
+        if (!ble.isLinked()) {
             tvSubStatus.setText(detail);
         } else {
             renderSubStatus();
@@ -387,13 +462,21 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     }
 
     private void renderSubStatus() {
-        if (ble.getConnState() != FieldhubBleManager.ConnState.CONNECTED) return;
+        if (!ble.isLinked()) return;
         FieldhubModels.DeviceStatus s = lastDeviceStatus;
         StringBuilder sb = new StringBuilder();
         if (lastLogging.wardriveActive) {
             sb.append("Wardrive (").append(lastLogging.wardriveLoggedAps).append(" APs)");
+        } else if (s.canActive) {
+            sb.append("CAN ").append(s.canKbps).append("k (").append(s.counts.canIds).append(" IDs, ").append(s.counts.canFps).append("fps)");
         } else {
             sb.append(s.scan.isEmpty() ? "Idle" : s.scan);
+            if (s.counts.ap > 0 || s.counts.ble > 0 || s.counts.auth4 > 0) {
+                sb.append(" [AP:").append(s.counts.ap)
+                        .append(" BT:").append(s.counts.ble);
+                if (s.counts.auth4 > 0) sb.append(" 4/4:").append(s.counts.auth4);
+                sb.append("]");
+            }
         }
         if (s.batPct >= 0) {
             sb.append(" · ").append(s.batPct).append("%");
@@ -402,14 +485,14 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         sb.append(" · ");
         if (lastPhoneGps.active) {
             if (lastPhoneGps.hasFix) {
-                sb.append(String.format(Locale.US, "Phone GPS ±%.0fm", lastPhoneGps.accuracy));
+                sb.append(String.format(Locale.US, "GPS ±%.0fm", lastPhoneGps.accuracy));
             } else {
-                sb.append("Phone GPS fix...");
+                sb.append("GPS fix...");
             }
         } else if (s.gpsFix) {
-            sb.append("Heltec GPS ").append(s.gpsSats).append("sat");
+            sb.append("Board GPS ").append(s.gpsSats).append("sat");
         } else {
-            sb.append("Phone GPS ready");
+            sb.append("GPS ready");
         }
         if (!s.rns.isEmpty()) sb.append(" · ").append(s.rns);
         tvSubStatus.setText(sb.toString());

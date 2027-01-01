@@ -452,6 +452,8 @@ public final class LocalCaptureLogger {
             String low = lf.name.toLowerCase(Locale.US);
             if (low.endsWith(".csv") || low.startsWith("wardrive_")) lf.kind = "wardrive";
             else if (low.endsWith(".pcap")) lf.kind = "pcap";
+            else if (low.endsWith(".kml") || low.endsWith(".gpx") || low.endsWith(".zip")) lf.kind = "export";
+            else if (low.startsWith("scan_can") || low.startsWith("can_")) lf.kind = "can";
             else lf.kind = "scan";
             result.add(lf);
         }

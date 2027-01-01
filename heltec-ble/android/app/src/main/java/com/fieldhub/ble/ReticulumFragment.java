@@ -39,6 +39,10 @@ public class ReticulumFragment extends Fragment implements FieldhubBleManager.Li
 
     private Switch swRadioOn;
     private Switch swWifiUdp;
+    private Switch swSentryOn;
+    private boolean updatingSentry = false;
+    private EditText etSentryPeer;
+    private LinearLayout watchListBox;
     private EditText etFreq;
     private Spinner spBw;
     private Spinner spSf;
@@ -88,11 +92,62 @@ public class ReticulumFragment extends Fragment implements FieldhubBleManager.Li
         MaterialButton btnAnnounce = actionBtn(ctx, "Announce", R.color.fh_primary);
         btnAnnounce.setOnClickListener(v -> ble.sendControl("fh announce"));
         MaterialButton btnRefresh = actionBtn(ctx, "Refresh", R.color.fh_surface_alt);
-        btnRefresh.setOnClickListener(v -> ble.sendControl("fh net"));
+        btnRefresh.setOnClickListener(v -> {
+            ble.sendControl("fh net");
+            ble.sendControl("fh watchlist");
+        });
         nodeBtns.addView(btnAnnounce);
         nodeBtns.addView(btnRefresh);
         nodeCard.addView(nodeBtns);
         root.addView(nodeCard);
+
+        // Off-Grid 915 MHz LoRa Sentry & Watchlist card
+        LinearLayout sentryCard = card(ctx);
+        sentryCard.addView(sectionTitle(ctx, "Off-Grid LoRa Sentry & Watchlist Alerts"));
+        TextView sentryHint = bodyText(ctx,
+                "Push encrypted 915 MHz LoRa alerts on Watchlist, 4/4 Auth, Flock, or RemoteID hits. Remote peers can send '@status' for live telemetry.");
+        sentryHint.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        sentryCard.addView(sentryHint);
+
+        swSentryOn = new Switch(ctx);
+        swSentryOn.setText("LoRa Sentry Auto-Alert Push");
+        swSentryOn.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        swSentryOn.setPadding(0, dp(4), 0, dp(4));
+        swSentryOn.setOnCheckedChangeListener((b, ch) -> {
+            if (updatingSentry) return;
+            String peer = etSentryPeer != null ? etSentryPeer.getText().toString().trim() : "";
+            ble.sendControl("fh sentry " + (ch ? "1" : "0") + (peer.length() == 32 ? (" " + peer) : ""));
+        });
+        sentryCard.addView(swSentryOn);
+
+        etSentryPeer = darkEdit(ctx, "Alert Peer Hash (32 hex chars)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        etSentryPeer.setTypeface(Typeface.MONOSPACE);
+        sentryCard.addView(etSentryPeer);
+
+        LinearLayout sentryBtns = new LinearLayout(ctx);
+        sentryBtns.setOrientation(LinearLayout.HORIZONTAL);
+        MaterialButton btnSaveSentry = actionBtn(ctx, "Save Sentry", R.color.fh_green);
+        btnSaveSentry.setOnClickListener(v -> {
+            String peer = etSentryPeer.getText().toString().trim();
+            ble.sendControl("fh sentry " + (swSentryOn.isChecked() ? "1" : "0") + (peer.isEmpty() ? "" : (" " + peer)));
+        });
+        MaterialButton btnUseTo = actionBtn(ctx, "Use Selected Peer", R.color.fh_surface_alt);
+        btnUseTo.setOnClickListener(v -> {
+            if (etTo != null && etTo.getText().toString().trim().length() == 32) {
+                etSentryPeer.setText(etTo.getText().toString().trim());
+            } else {
+                Toast.makeText(ctx, "Tap a peer below first", Toast.LENGTH_SHORT).show();
+            }
+        });
+        sentryBtns.addView(btnSaveSentry);
+        sentryBtns.addView(btnUseTo);
+        sentryCard.addView(sentryBtns);
+
+        watchListBox = new LinearLayout(ctx);
+        watchListBox.setOrientation(LinearLayout.VERTICAL);
+        watchListBox.setPadding(0, dp(6), 0, 0);
+        sentryCard.addView(watchListBox);
+        root.addView(sentryCard);
 
         // Peers & Messaging card
         LinearLayout msgCard = card(ctx);
@@ -105,7 +160,7 @@ public class ReticulumFragment extends Fragment implements FieldhubBleManager.Li
         etTo.setTypeface(Typeface.MONOSPACE);
         msgCard.addView(etTo);
 
-        etMsg = darkEdit(ctx, "Message (1-200 chars)", InputType.TYPE_CLASS_TEXT);
+        etMsg = darkEdit(ctx, "Message (1-200 chars; send @status for telemetry)", InputType.TYPE_CLASS_TEXT);
         msgCard.addView(etMsg);
 
         MaterialButton btnSend = actionBtn(ctx, "Send Message", R.color.fh_green);
@@ -205,6 +260,37 @@ public class ReticulumFragment extends Fragment implements FieldhubBleManager.Li
     public void onStop() {
         if (ble != null) ble.removeListener(this);
         super.onStop();
+    }
+
+    @Override
+    public void onWatchlistUpdated(FieldhubModels.WatchlistState w) {
+        if (swSentryOn == null || watchListBox == null || getContext() == null) return;
+        Context ctx = getContext();
+        updatingSentry = true;
+        swSentryOn.setChecked(w.sentry);
+        updatingSentry = false;
+        if (etSentryPeer != null && !etSentryPeer.hasFocus() && !w.peer.isEmpty()) {
+            etSentryPeer.setText(w.peer);
+        }
+        watchListBox.removeAllViews();
+        if (w.items.isEmpty()) {
+            TextView tv = bodyText(ctx, "Watchlist empty. Tap Watch on any target in Console -> MACs or Results.");
+            tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+            watchListBox.addView(tv);
+        } else {
+            for (FieldhubModels.WatchEntry we : w.items) {
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                TextView tv = bodyText(ctx, we.key + " · " + we.label);
+                tv.setTypeface(Typeface.MONOSPACE);
+                tv.setTextColor(ContextCompat.getColor(ctx, R.color.fh_amber));
+                row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                MaterialButton rm = actionBtn(ctx, "Remove", R.color.fh_surface_alt);
+                rm.setOnClickListener(v -> ble.sendControl("fh watch " + we.key + " 0"));
+                row.addView(rm);
+                watchListBox.addView(row);
+            }
+        }
     }
 
     @Override
