@@ -4,6 +4,9 @@ import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -24,8 +27,9 @@ import java.util.Locale;
 
 /**
  * FIELDHUB companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
- * Hosts a persistent status + STOP bar, runtime BLE/Location permission handling,
- * and 4 tabs: Console, LoRa RNS, Captures (Phone-Local), and GPS / System.
+ * Hosts a persistent status + STOP bar, Live Heltec OLED Mirror Strip (with right-to-left
+ * slide animation and remote controls), bidirectional Heltec <-> APK navigation sync,
+ * and 4 tabs: Tools/Console, LoRa RNS, Captures (Phone-Local), and GPS / System.
  */
 public class MainActivity extends AppCompatActivity implements FieldhubBleManager.Listener {
 
@@ -38,8 +42,18 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private TextView tvSubStatus;
     private MaterialButton btnReconnect;
     private MaterialButton btnStopAll;
+    private BottomNavigationView bottomNav;
 
-    private Fragment consoleFragment;
+    // Live OLED Mirror Strip views
+    private View oledCardSlot;
+    private ImageView ivOledIcon;
+    private TextView tvOledItem;
+    private TextView tvOledPath;
+    private TextView tvOledSub;
+    private String lastOledRenderKey = "";
+    private boolean suppressNavSync = false;
+
+    private ConsoleFragment consoleFragment;
     private Fragment reticulumFragment;
     private Fragment capturesFragment;
     private Fragment telemetryFragment;
@@ -66,6 +80,17 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         btnReconnect = findViewById(R.id.btn_reconnect);
         btnStopAll = findViewById(R.id.btn_stop_all);
 
+        oledCardSlot = findViewById(R.id.oled_card_slot);
+        ivOledIcon = findViewById(R.id.iv_oled_icon);
+        tvOledItem = findViewById(R.id.tv_oled_item);
+        tvOledPath = findViewById(R.id.tv_oled_path);
+        tvOledSub = findViewById(R.id.tv_oled_sub);
+
+        findViewById(R.id.btn_oled_prev).setOnClickListener(v -> ble.sendUiStep(-1));
+        findViewById(R.id.btn_oled_ok).setOnClickListener(v -> ble.sendUiSelect());
+        findViewById(R.id.btn_oled_next).setOnClickListener(v -> ble.sendUiStep(1));
+        findViewById(R.id.btn_oled_back).setOnClickListener(v -> ble.sendUiBack());
+
         btnReconnect.setOnClickListener(v -> ensurePermsAndConnect(true));
         btnStopAll.setOnClickListener(v -> {
             ble.stopAllScans();
@@ -85,11 +110,11 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
                     .commit();
             activeFragment = consoleFragment;
         } else {
-            consoleFragment = getSupportFragmentManager().findFragmentByTag("console");
+            Fragment c = getSupportFragmentManager().findFragmentByTag("console");
+            consoleFragment = (c instanceof ConsoleFragment) ? (ConsoleFragment) c : new ConsoleFragment();
             reticulumFragment = getSupportFragmentManager().findFragmentByTag("reticulum");
             capturesFragment = getSupportFragmentManager().findFragmentByTag("captures");
             telemetryFragment = getSupportFragmentManager().findFragmentByTag("telemetry");
-            if (consoleFragment == null) consoleFragment = new ConsoleFragment();
             if (reticulumFragment == null) reticulumFragment = new ReticulumFragment();
             if (capturesFragment == null) capturesFragment = new CapturesFragment();
             if (telemetryFragment == null) telemetryFragment = new TelemetryFragment();
@@ -102,24 +127,36 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
             }
         }
 
-        BottomNavigationView nav = findViewById(R.id.bottom_nav);
-        nav.setOnItemSelectedListener(item -> {
+        bottomNav = findViewById(R.id.bottom_nav);
+        bottomNav.setOnItemSelectedListener(item -> {
             int id = item.getItemId();
             if (id == R.id.nav_console) {
                 switchFragment(consoleFragment);
+                if (!suppressNavSync && ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                    ble.sendUiNav(consoleFragment.getActiveCategoryId(), -1);
+                }
                 return true;
             } else if (id == R.id.nav_reticulum) {
                 switchFragment(reticulumFragment);
-                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) ble.sendControl("fh net");
+                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                    ble.sendControl("fh net");
+                    if (!suppressNavSync) ble.sendUiNav("lora", -1);
+                }
                 return true;
             } else if (id == R.id.nav_captures) {
                 switchFragment(capturesFragment);
                 ble.refreshLocalFiles();
-                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) ble.sendControl("fh files");
+                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                    ble.sendControl("fh files");
+                    if (!suppressNavSync) ble.sendUiToast("Viewing Captures");
+                }
                 return true;
             } else if (id == R.id.nav_telemetry) {
                 switchFragment(telemetryFragment);
-                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) ble.sendControl("fh status");
+                if (ble.getConnState() == FieldhubBleManager.ConnState.CONNECTED) {
+                    ble.sendControl("fh status");
+                    if (!suppressNavSync) ble.sendUiNav("system", -1);
+                }
                 return true;
             }
             return false;
@@ -222,6 +259,75 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
             } else {
                 Toast.makeText(this, "Fine Location permission denied", Toast.LENGTH_SHORT).show();
             }
+        }
+    }
+
+    @Override
+    public void onUiSynced(FieldhubModels.UiSyncState u) {
+        if (oledCardSlot == null) return;
+
+        // Animate right-to-left slide whenever the displayed OLED card changes
+        String key = u.catId + "|" + u.inSub + "|" + u.sub + "|" + u.item + "|" + u.icon;
+        boolean changed = !key.equals(lastOledRenderKey);
+        lastOledRenderKey = key;
+
+        ivOledIcon.setImageResource(OledIconMapper.resolve(u.icon));
+        int tintColor = "stop".equals(u.icon) ? R.color.fh_red
+                : ("shield".equals(u.icon) || "play".equals(u.icon) ? R.color.fh_green
+                : ("announce".equals(u.icon) ? R.color.fh_amber : R.color.fh_primary));
+        ivOledIcon.setColorFilter(ContextCompat.getColor(this, tintColor));
+        tvOledItem.setText(u.item);
+
+        String pathText = u.inSub
+                ? String.format(Locale.US, "OLED · %s (%d/%d)", u.catLabel, u.sub + 1, Math.max(1, u.subCount))
+                : String.format(Locale.US, "OLED · Menu (%d/8)", u.cat + 1);
+        tvOledPath.setText(pathText);
+
+        if (!u.toast.isEmpty()) {
+            tvOledSub.setText("[" + u.toast + "]");
+            tvOledSub.setTextColor(ContextCompat.getColor(this, R.color.fh_amber));
+        } else {
+            tvOledSub.setText(u.subLine.isEmpty() ? u.catLabel : u.subLine);
+            tvOledSub.setTextColor(ContextCompat.getColor(this, R.color.fh_text_muted));
+        }
+
+        if (changed) {
+            float slideStart = Math.max(120f, oledCardSlot.getWidth() * 0.45f);
+            oledCardSlot.animate().cancel();
+            oledCardSlot.setTranslationX(slideStart);
+            oledCardSlot.setAlpha(0.25f);
+            oledCardSlot.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(180)
+                    .setInterpolator(new DecelerateInterpolator(2.0f))
+                    .start();
+        }
+
+        // Bidirectional page mirror: if driven by Heltec PRG button ("board"), switch Android page to match!
+        if ("board".equals(u.src) && u.seq > 0) {
+            int targetNavId = R.id.nav_console;
+            if (u.tab == 1) targetNavId = R.id.nav_reticulum;
+            else if (u.tab == 2) targetNavId = R.id.nav_captures;
+            else if (u.tab == 3) targetNavId = R.id.nav_telemetry;
+
+            if (bottomNav != null && bottomNav.getSelectedItemId() != targetNavId) {
+                suppressNavSync = true;
+                bottomNav.setSelectedItemId(targetNavId);
+                suppressNavSync = false;
+            }
+            if (targetNavId == R.id.nav_console && consoleFragment != null) {
+                consoleFragment.selectCategoryFromBoard(u.catId);
+            }
+        }
+    }
+
+    @Override
+    public void onRemoteWardriveRequested(boolean start) {
+        if (start) {
+            requestLocationAndStartWardrive();
+        } else {
+            ble.stopAllScans();
         }
     }
 

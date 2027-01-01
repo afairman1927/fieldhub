@@ -176,13 +176,13 @@ class CliIO : public Stream {
 
     portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
     Stream* usb = nullptr;
-    uint8_t rawBuf[1024];
+    uint8_t rawBuf[2048];
     volatile size_t rawHead = 0, rawTail = 0;
     uint8_t inBuf[1024];
     volatile size_t inHead = 0, inTail = 0;
     uint8_t outBuf[8192];
     volatile size_t outHead = 0, outTail = 0;
-    uint8_t ctrlBuf[4096];
+    uint8_t ctrlBuf[8192];
     volatile size_t ctrlHead = 0, ctrlTail = 0;
 };
 

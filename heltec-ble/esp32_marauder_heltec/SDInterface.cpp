@@ -143,6 +143,50 @@ bool SDInterface::initSD() {
     if (!LittleFS.exists("/SCRIPTS")) {
       LittleFS.mkdir("/SCRIPTS");
     }
+    if (!LittleFS.exists("/portals")) {
+      LittleFS.mkdir("/portals");
+    }
+    {
+      bool hasHtml = false;
+      File pdir = LittleFS.open("/portals");
+      if (pdir && pdir.isDirectory()) {
+        File entry = pdir.openNextFile();
+        while (entry) {
+          String en = entry.name();
+          en.toLowerCase();
+          if (!entry.isDirectory() && en.endsWith(".html")) {
+            hasHtml = true;
+            entry.close();
+            break;
+          }
+          entry.close();
+          entry = pdir.openNextFile();
+        }
+        pdir.close();
+      }
+      if (!hasHtml) {
+        File f = LittleFS.open("/portals/lab_status.html", FILE_WRITE);
+        if (f) {
+          f.print(F(
+            "<!doctype html><html><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>FIELDHUB Lab Portal</title>"
+            "<style>body{font-family:system-ui,sans-serif;background:#0d131a;color:#e6edf3;"
+            "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px}"
+            ".card{max-width:420px;background:#161f29;border:1px solid #2b3b4d;border-radius:12px;padding:24px}"
+            "h1{font-size:20px;margin:0 0 8px;color:#4fd1c5}p{color:#9fb0c0;line-height:1.5;margin:8px 0}"
+            "code{background:#0b1016;padding:2px 6px;border-radius:4px;color:#a7f3d0}</style></head>"
+            "<body><div class='card'><h1>FIELDHUB Captive Portal Active</h1>"
+            "<p>HTTP and DNS routing check succeeded on the Heltec V4.3 lab SoftAP.</p>"
+            "<p>Active SSID: <code id='ap'>loading...</code></p>"
+            "<p>Upload custom HTML files to <code>/portals/</code> from the Android companion app.</p>"
+            "</div><script>fetch('/get-ap-name').then(r=>r.text()).then(t=>{"
+            "document.getElementById('ap').textContent=t;}).catch(()=>{});</script></body></html>\n"
+          ));
+          f.close();
+        }
+      }
+    }
     this->sd_files = new LinkedList<String>();
     Serial.printf("Mounted internal LittleFS (%u KB total, %u KB used)\n",
                   (unsigned)(totalBytes / 1024ULL), (unsigned)(LittleFS.usedBytes() / 1024ULL));

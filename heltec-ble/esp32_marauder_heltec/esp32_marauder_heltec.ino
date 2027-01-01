@@ -7,6 +7,7 @@ https://www.online-utility.org/image/convert/to/XBM
 
 #include "configs.h"
 #include "fieldhub_heltec_ui.h"
+#include "oui_db.h"
 #include "net.h"
 #ifdef MARAUDER_WS_C5_35
   #include "ws_c5_exio.h"  // backlight PWM lives on the I/O expander
@@ -455,8 +456,11 @@ void setup()
       // Do some SD stuff
       if(!sd_obj.initSD())
         Serial.println(F("SD Card NOT Supported"));
-
     #endif
+  #endif
+
+  #ifdef MARAUDER_HELTEC_BLE
+    ouiDbBegin();
   #endif
 
   wifi_scan_obj.RunSetup();

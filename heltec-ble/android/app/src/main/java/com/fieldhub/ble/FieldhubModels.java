@@ -252,4 +252,188 @@ public final class FieldhubModels {
             return c;
         }
     }
+
+    public static final class UiSyncState {
+        public long seq = 0;
+        public String src = "board";
+        public int cat = 0;
+        public String catId = "wardriver";
+        public String catLabel = "WarDriver";
+        public boolean inSub = false;
+        public int sub = 0;
+        public int subCount = 0;
+        public String item = "WarDriver";
+        public String subLine = "";
+        public String icon = "wardriver";
+        public int tab = 0;
+        public String portal = "";
+        public String portalAp = "FIELDHUB-Lab";
+        public boolean portalActive = false;
+        public boolean phoneWd = false;
+        public boolean telView = false;
+        public String toast = "";
+
+        public static UiSyncState fromJson(JSONObject o) {
+            UiSyncState u = new UiSyncState();
+            u.seq = o.optLong("seq", 0);
+            u.src = o.optString("src", "board");
+            u.cat = o.optInt("cat", 0);
+            u.catId = o.optString("catId", "wardriver");
+            u.catLabel = o.optString("catLabel", "WarDriver");
+            u.inSub = o.optBoolean("inSub", false);
+            u.sub = o.optInt("sub", 0);
+            u.subCount = o.optInt("subCount", 0);
+            u.item = o.optString("item", u.catLabel);
+            u.subLine = o.optString("subLine", "");
+            u.icon = o.optString("icon", "wardriver");
+            u.tab = o.optInt("tab", 0);
+            u.portal = o.optString("portal", "");
+            u.portalAp = o.optString("portalAp", "FIELDHUB-Lab");
+            u.portalActive = o.optBoolean("portalActive", false);
+            u.phoneWd = o.optBoolean("phoneWd", false);
+            u.telView = o.optBoolean("telView", false);
+            u.toast = o.optString("toast", "");
+            return u;
+        }
+    }
+
+    public static final class PortalFile {
+        public String name = "";
+        public long size = 0;
+    }
+
+    public static final class PortalState {
+        public String active = "";
+        public String ap = "FIELDHUB-Lab";
+        public boolean running = false;
+        public final List<PortalFile> files = new ArrayList<>();
+
+        public static PortalState fromJson(JSONObject o) {
+            PortalState p = new PortalState();
+            p.active = o.optString("active", "");
+            p.ap = o.optString("ap", "FIELDHUB-Lab");
+            p.running = o.optBoolean("running", false);
+            JSONArray arr = o.optJSONArray("files");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject fo = arr.optJSONObject(i);
+                    if (fo == null) continue;
+                    PortalFile pf = new PortalFile();
+                    pf.name = fo.optString("name", "");
+                    pf.size = fo.optLong("size", 0);
+                    p.files.add(pf);
+                }
+            }
+            return p;
+        }
+    }
+
+    public static final class TargetDevice {
+        public int index = 0;
+        public String mac = "";
+        public String name = "";
+        public int channel = 0;
+        public int rssi = -100;
+        public String vendor = "Unknown";
+        public String model = "Generic";
+        public String category = "Unknown";
+        public boolean isProtected = false;
+        public boolean isRandomized = false;
+        public boolean selected = false;
+        public boolean isBle = false;
+    }
+
+    public static final class ProtectedEntry {
+        public String mac = "";
+        public String label = "";
+    }
+
+    public static final class TargetInventory {
+        public final List<TargetDevice> aps = new ArrayList<>();
+        public final List<TargetDevice> ble = new ArrayList<>();
+        public int ouiBuiltin = 0;
+        public int ouiCustom = 0;
+        public final List<ProtectedEntry> protectedList = new ArrayList<>();
+
+        public static TargetInventory fromJson(JSONObject o) {
+            TargetInventory inv = new TargetInventory();
+            JSONArray apsArr = o.optJSONArray("aps");
+            if (apsArr != null) {
+                for (int i = 0; i < apsArr.length(); i++) {
+                    JSONObject ao = apsArr.optJSONObject(i);
+                    if (ao == null) continue;
+                    TargetDevice d = new TargetDevice();
+                    d.index = ao.optInt("i", i);
+                    d.mac = ao.optString("mac", "");
+                    d.name = ao.optString("ssid", "");
+                    d.channel = ao.optInt("ch", 0);
+                    d.rssi = ao.optInt("rssi", -100);
+                    d.vendor = ao.optString("vendor", "Unknown");
+                    d.model = ao.optString("model", "Generic");
+                    d.category = ao.optString("cat", "Unknown");
+                    d.isProtected = ao.optBoolean("prot", false);
+                    d.isRandomized = ao.optBoolean("rand", false);
+                    d.selected = ao.optBoolean("sel", false);
+                    d.isBle = false;
+                    inv.aps.add(d);
+                }
+            }
+            JSONArray bleArr = o.optJSONArray("ble");
+            if (bleArr != null) {
+                for (int i = 0; i < bleArr.length(); i++) {
+                    JSONObject bo = bleArr.optJSONObject(i);
+                    if (bo == null) continue;
+                    TargetDevice d = new TargetDevice();
+                    d.index = bo.optInt("i", i);
+                    d.mac = bo.optString("mac", "");
+                    d.name = bo.optString("name", "");
+                    d.rssi = bo.optInt("rssi", -100);
+                    d.vendor = bo.optString("vendor", "Unknown");
+                    d.model = bo.optString("model", "Generic");
+                    d.category = bo.optString("cat", "Unknown");
+                    d.isProtected = bo.optBoolean("prot", false);
+                    d.isRandomized = bo.optBoolean("rand", false);
+                    d.isBle = true;
+                    inv.ble.add(d);
+                }
+            }
+            JSONObject oui = o.optJSONObject("oui");
+            if (oui != null) {
+                inv.ouiBuiltin = oui.optInt("builtin", 0);
+                inv.ouiCustom = oui.optInt("custom", 0);
+                JSONArray pArr = oui.optJSONArray("protected");
+                if (pArr != null) {
+                    for (int i = 0; i < pArr.length(); i++) {
+                        JSONObject po = pArr.optJSONObject(i);
+                        if (po == null) continue;
+                        ProtectedEntry pe = new ProtectedEntry();
+                        pe.mac = po.optString("mac", "");
+                        pe.label = po.optString("label", "");
+                        inv.protectedList.add(pe);
+                    }
+                }
+            }
+            return inv;
+        }
+    }
+
+    public static final class OuiLookupResult {
+        public String mac = "";
+        public String vendor = "Unknown";
+        public String model = "Generic";
+        public String category = "Unknown";
+        public boolean isProtected = false;
+        public boolean isRandomized = false;
+
+        public static OuiLookupResult fromJson(JSONObject o) {
+            OuiLookupResult r = new OuiLookupResult();
+            r.mac = o.optString("mac", "");
+            r.vendor = o.optString("vendor", "Unknown");
+            r.model = o.optString("model", "Generic");
+            r.category = o.optString("cat", "Unknown");
+            r.isProtected = o.optBoolean("prot", false);
+            r.isRandomized = o.optBoolean("rand", false);
+            return r;
+        }
+    }
 }

@@ -161,11 +161,12 @@ jobs:
           Standalone **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`, 16 MB flash, 2 MB QSPI PSRAM, SX1262 + KCT8103L FEM, 915 MHz US band) firmware and **Android BLE Companion App**.
 
           ### Highlights
-          - **Custom Headless ESP32 Marauder Engine**: Full Wi-Fi scanning/sniffing, Flock/AirTag/Flipper/Meta/Skimmer detection (`sniffbt -t flock` + OLED PRG menu), CSI Motion (`csimotion`), Foxhunt (`foxhunt`), RemoteID (`remoteid`), Recon Mission (`recon`), and target list tools
-          - **Automatic Android BLE Pairing**: Open the app and it discovers and connects to `FIELDHUB` automatically with BT-scan pause/auto-resume
-          - **Phone-GPS WiGLE 1.4 Wardriving & Phone-Local Scan Logging**: No external GPS module needed; Heltec flash stays clean during routine scans while temporary high-bandwidth PCAP captures auto-pull with CRC32 and wipe on `STOP`
-          - **Reticulum 915 MHz US Band LoRa** (`microReticulum` + `RadioLib`) with peer discovery, messaging receipts, and radio settings
-          - Complete CLI syntax reference: [MARAUDER_MANUAL.md](https://github.com/__REPO__/blob/__TAG__/heltec-ble/MARAUDER_MANUAL.md)
+          - **Animated Icon OLED Carousel & Categorized Directories**: Smooth right-to-left 24×24 bitmap icon + label transitions on the Heltec 128×64 SSD1306 OLED (`WarDriver`, `WiFi`, `Bluetooth`, `Portals`, `LoRa RNS`, `MAC Lookup`, `Macros`, `System`)
+          - **Full Bidirectional Heltec OLED <-> Android Sync**: Live OLED Mirror Strip with remote D-pad controls (`<` / `OK` / `>` / `↩`); board PRG navigation switches the app's tab/category in lockstep, and APK toggles (Announce, Phone GPS Wardrive, Portals, Protected IoT MACs) immediately animate/toast on OLED
+          - **Local OUI Vendor/Model Database & Protected IoT Sensor Guardrail**: Built-in `PROGMEM` OUI database + LittleFS `/oui_db.csv` (editable or importable from GitHub CSVs over BLE) and `/protected_macs.txt` guardrail protecting owned IoT sensors and their APs
+          - **Conflict-Free Captive Portal & `/portals/` Directory**: Automatic Wi-Fi/CSI/Recon/Reticulum-UDP handoff, dedicated LittleFS `/portals/` folder, phone-to-Heltec `.html` BLE uploader, and portal selection from either OLED or Android
+          - **Custom Headless ESP32 Marauder + 915 MHz Reticulum LoRa**: Phone-GPS WiGLE 1.4 wardriving, phone-local logging, auto-pulling PCAPs, Flock/AirTag/Flipper/Meta/Skimmer detection, RemoteID, CSI Motion, Foxhunt, and 915 MHz SX1262 + KCT8103L LoRa
+          - Complete CLI & `fh` control reference: [MARAUDER_MANUAL.md](https://github.com/__REPO__/blob/__TAG__/heltec-ble/MARAUDER_MANUAL.md)
 
           ### Quick Flash & Install
           1. **Flash Heltec V4.3 R2** at offset `0x0`:

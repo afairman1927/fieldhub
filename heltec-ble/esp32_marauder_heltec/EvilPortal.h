@@ -116,6 +116,8 @@ class EvilPortal {
     LinkedList<String>* html_files;
 
     void cleanup();
+    bool isRunning() const { return this->runServer; }
+    void refreshHtmlFiles();
     String get_user_name();
     String get_password();
     bool setAP(String essid);

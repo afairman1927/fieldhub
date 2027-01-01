@@ -105,6 +105,158 @@
         android:layout_height="1dp"
         android:background="@color/fh_border" />
 
+    <!-- Live Heltec OLED Mirror Strip (right-to-left slide animation + remote controls) -->
+    <LinearLayout
+        android:id="@+id/oled_mirror_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/fh_terminal_bg"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingTop="5dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="5dp">
+
+        <FrameLayout
+            android:id="@+id/oled_slide_clip"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:clipChildren="true"
+            android:clipToPadding="true">
+
+            <LinearLayout
+                android:id="@+id/oled_card_slot"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <!-- Vertical Icon + Label matching physical SSD1306 OLED -->
+                <LinearLayout
+                    android:layout_width="74dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:paddingEnd="6dp">
+
+                    <ImageView
+                        android:id="@+id/iv_oled_icon"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:contentDescription="OLED Icon"
+                        android:src="@drawable/ic_fh_wardriver"
+                        app:tint="@color/fh_primary" />
+
+                    <TextView
+                        android:id="@+id/tv_oled_item"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:text="WarDriver"
+                        android:textColor="@color/fh_text"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tv_oled_path"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="OLED · Main Menu (1/8)"
+                        android:textColor="@color/fh_primary"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_oled_sub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="Tap:Next Hold:Open"
+                        android:textColor="@color/fh_text_muted"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_oled_prev"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="32dp"
+            android:layout_height="30dp"
+            android:layout_marginEnd="3dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="&lt;"
+            android:textColor="@color/fh_text"
+            android:textSize="12sp"
+            app:strokeColor="@color/fh_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_oled_ok"
+            android:layout_width="38dp"
+            android:layout_height="30dp"
+            android:layout_marginEnd="3dp"
+            android:backgroundTint="@color/fh_primary"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="OK"
+            android:textColor="#FFFFFF"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_oled_next"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="32dp"
+            android:layout_height="30dp"
+            android:layout_marginEnd="3dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="&gt;"
+            android:textColor="@color/fh_text"
+            android:textSize="12sp"
+            app:strokeColor="@color/fh_border" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btn_oled_back"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="34dp"
+            android:layout_height="30dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:padding="0dp"
+            android:text="↩"
+            android:textColor="@color/fh_amber"
+            android:textSize="12sp"
+            app:strokeColor="@color/fh_border" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="@color/fh_border" />
+
     <FrameLayout
         android:id="@+id/fragment_container"
         android:layout_width="match_parent"

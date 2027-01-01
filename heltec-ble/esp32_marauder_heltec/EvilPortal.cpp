@@ -40,17 +40,49 @@ void EvilPortal::setup() {
 
   #ifdef HAS_SD
     if (sd_obj.supported) {
-      sd_obj.listDirToLinkedList(html_files, "/", "html");
+      this->refreshHtmlFiles();
+    }
+  #endif
+}
 
-      #ifndef MARAUDER_V8
-        Serial.println("Evil Portal Found " + (String)html_files->size() + " HTML files");
-      #endif
+void EvilPortal::refreshHtmlFiles() {
+  if (!html_files) html_files = new LinkedList<String>();
+  html_files->clear();
+
+  #ifdef HAS_SD
+    if (sd_obj.supported) {
+      sd_obj.listDirToLinkedList(html_files, "/portals", ".html");
+      LinkedList<String> rootFiles;
+      sd_obj.listDirToLinkedList(&rootFiles, "/", ".html");
+      for (int i = 0; i < rootFiles.size(); i++) {
+        String name = rootFiles.get(i);
+        bool dup = false;
+        for (int j = 0; j < html_files->size(); j++) {
+          if (html_files->get(j) == name) { dup = true; break; }
+        }
+        if (!dup) html_files->add(name);
+      }
+      if (html_files->size() > 0) {
+        bool exists = false;
+        for (int i = 0; i < html_files->size(); i++) {
+          if (html_files->get(i) == this->target_html_name) {
+            exists = true;
+            this->selected_html_index = (uint8_t)i;
+            break;
+          }
+        }
+        if (!exists) {
+          this->target_html_name = html_files->get(0);
+          this->selected_html_index = 0;
+        }
+      }
     }
   #endif
 }
 
 void EvilPortal::cleanup() {
   this->ap_index = -1;
+  this->runServer = false;
 
   // Free the per-activation network resources so repeated Start/Stop cycles don't
   // leak: stop the DNS server (frees its UDP pcb) and tear down the SoftAP netif +
@@ -59,6 +91,8 @@ void EvilPortal::cleanup() {
   // the register-once guard in startAP()).
   this->dnsServer.stop();
   WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_OFF);
+  delay(30);
 
   free(index_html);
   index_html = nullptr;
@@ -170,17 +204,20 @@ bool EvilPortal::setHtml() {
     Serial.println(F("Setting HTML..."));
   #endif
   #ifdef HAS_SD
-    File html_file = sd_obj.getFile("/" + this->target_html_name);
+    File html_file = sd_obj.getFile("/portals/" + this->target_html_name);
+    if (!html_file) {
+      html_file = sd_obj.getFile("/" + this->target_html_name);
+    }
   #else
     File html_file;
   #endif
   if (!html_file) {
     #ifdef HAS_SCREEN
-      this->sendToDisplay("Could not find /" + this->target_html_name);
+      this->sendToDisplay("Could not find /portals/" + this->target_html_name);
       this->sendToDisplay(F("Touch to exit..."));
     #endif
     #ifndef MARAUDER_V8
-      Serial.println("Could not find /" + this->target_html_name + ". Use stopscan...");
+      Serial.println("Could not find /portals/" + this->target_html_name + " or /" + this->target_html_name);
     #endif
     return false;
   }
@@ -192,12 +229,14 @@ bool EvilPortal::setHtml() {
       #ifndef MARAUDER_V8
         Serial.println("The provided HTML is too large.\nUse stopscan...");
       #endif
+      html_file.close();
       return false;
     }
     String html = "";
+    html.reserve(html_file.size() + 1);
     while (html_file.available()) {
       char c = html_file.read();
-      if (isPrintable(c))
+      if (isPrintable(c) || c == '\n' || c == '\r' || c == '\t')
         html.concat(c);
     }
     if (!replacePortalHtml(html.c_str(), html.length())) {
@@ -343,6 +382,9 @@ bool EvilPortal::setAP(String essid) {
 void EvilPortal::startAP() {
   const IPAddress AP_IP(172, 0, 0, 1);
 
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  delay(40);
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
   WiFi.softAP(apName);

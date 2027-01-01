@@ -8,6 +8,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelUuid;
+import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -29,11 +30,9 @@ import java.util.zip.CRC32;
 /**
  * Central BLE + Phone-Local Logging manager for FIELDHUB standalone Heltec V4.3 R2.
  * - Manages serialized GATT operations across CMD, CTRL, CONSOLE, and DATA characteristics.
- * - Keeps network scans and WiGLE 1.4 wardriving logs 100% local on the phone using phone GPS
- *   (keeping Heltec SavePCAP disabled so Heltec flash is not used for routine scans/wardrives).
- * - For high-bandwidth packet captures (sniffraw/sniffpmkid/sniffdeauth/sniffpwn/sniffsae),
- *   temporarily enables Heltec's RAM-buffered PCAP capture, then automatically pulls the verified
- *   PCAP to the phone on STOP and wipes the temporary Heltec buffer file.
+ * - Bidirectional OLED <-> Android UI state synchronization (@FH:UI, @FH:PORTALS, @FH:TARGETS, @FH:OUI).
+ * - Keeps network scans and WiGLE 1.4 wardriving logs 100% local on the phone using phone GPS.
+ * - Supports chunked base64 BLE uploads into /portals/*.html and /oui_db.csv.
  */
 @SuppressLint("MissingPermission")
 public final class FieldhubBleManager {
@@ -58,6 +57,11 @@ public final class FieldhubBleManager {
         default void onPhoneGpsUpdated(FieldhubModels.PhoneGpsState gps) {}
         default void onLoggingUpdated(FieldhubModels.LoggingState logging) {}
         default void onLocalFilesUpdated(List<FieldhubModels.LocalLogFile> localFiles) {}
+        default void onUiSynced(FieldhubModels.UiSyncState uiState) {}
+        default void onPortalsUpdated(FieldhubModels.PortalState portals) {}
+        default void onTargetsUpdated(FieldhubModels.TargetInventory targets) {}
+        default void onOuiLookupResult(FieldhubModels.OuiLookupResult result) {}
+        default void onRemoteWardriveRequested(boolean start) {}
         default void onToast(String message) {}
     }
 
@@ -106,6 +110,9 @@ public final class FieldhubBleManager {
     private FieldhubModels.ReticulumState latestNet = new FieldhubModels.ReticulumState();
     private List<FieldhubModels.CaptureFile> latestFiles = new ArrayList<>();
     private List<FieldhubModels.MacroSlot> latestMacros = new ArrayList<>();
+    private FieldhubModels.UiSyncState latestUi = new FieldhubModels.UiSyncState();
+    private FieldhubModels.PortalState latestPortals = new FieldhubModels.PortalState();
+    private FieldhubModels.TargetInventory latestTargets = new FieldhubModels.TargetInventory();
     private final FieldhubModels.DownloadProgress dlProgress = new FieldhubModels.DownloadProgress();
 
     // Phone GPS manual keep-alive flag
@@ -151,6 +158,9 @@ public final class FieldhubBleManager {
         l.onPhoneGpsUpdated(phoneLocation.getSnapshot());
         l.onLoggingUpdated(localLogger.getStateSnapshot());
         l.onLocalFilesUpdated(localLogger.listLocalFiles());
+        l.onUiSynced(latestUi);
+        l.onPortalsUpdated(latestPortals);
+        l.onTargetsUpdated(latestTargets);
     }
 
     public void removeListener(Listener l) {
@@ -162,6 +172,9 @@ public final class FieldhubBleManager {
     public FieldhubModels.ReticulumState getLatestNet() { return latestNet; }
     public List<FieldhubModels.CaptureFile> getLatestFiles() { return latestFiles; }
     public List<FieldhubModels.MacroSlot> getLatestMacros() { return latestMacros; }
+    public FieldhubModels.UiSyncState getLatestUi() { return latestUi; }
+    public FieldhubModels.PortalState getLatestPortals() { return latestPortals; }
+    public FieldhubModels.TargetInventory getLatestTargets() { return latestTargets; }
     public String getConsoleText() { return consoleBuf.toString(); }
 
     public void clearConsole() {
@@ -178,16 +191,69 @@ public final class FieldhubBleManager {
         });
     }
 
+    public void sendUiNav(String catId, int subIdx) {
+        if (connState != ConnState.CONNECTED || catId == null || catId.isEmpty()) return;
+        if (subIdx >= 0) sendControl("fh ui nav " + catId + " " + subIdx);
+        else sendControl("fh ui nav " + catId);
+    }
+
+    public void sendUiStep(int delta) {
+        if (connState != ConnState.CONNECTED) return;
+        sendControl("fh ui step " + (delta >= 0 ? "1" : "-1"));
+    }
+
+    public void sendUiSelect() {
+        if (connState != ConnState.CONNECTED) return;
+        sendControl("fh ui select");
+    }
+
+    public void sendUiBack() {
+        if (connState != ConnState.CONNECTED) return;
+        sendControl("fh ui back");
+    }
+
+    public void sendUiToast(String text) {
+        if (connState != ConnState.CONNECTED || text == null || text.trim().isEmpty()) return;
+        String clean = text.trim().replace("\n", " ").replace("\r", "");
+        if (clean.length() > 21) clean = clean.substring(0, 21);
+        sendControl("fh ui toast " + clean);
+    }
+
+    /** Stream a local byte buffer to Heltec LittleFS via chunked base64 BLE control commands. */
+    public void uploadFileToHeltec(String remotePath, byte[] data) {
+        if (connState != ConnState.CONNECTED) {
+            notifyToast("Connect to FIELDHUB before uploading");
+            return;
+        }
+        if (data == null || data.length == 0) {
+            notifyToast("Selected file is empty");
+            return;
+        }
+        notifyToast("Uploading " + remotePath + " (" + data.length + " B)...");
+        sendControl("fh put_begin " + remotePath);
+        final int rawChunk = 105; // 105 bytes -> 140 base64 chars -> fits safely in 180-byte BLE write
+        for (int off = 0; off < data.length; off += rawChunk) {
+            int len = Math.min(rawChunk, data.length - off);
+            String b64 = Base64.encodeToString(data, off, len, Base64.NO_WRAP);
+            sendControl("fh put_data " + b64);
+        }
+        sendControl("fh put_end");
+    }
+
     public void setPhoneOnlyMode(boolean enabled) {
         localLogger.setPhoneOnlyMode(enabled);
         if (connState == ConnState.CONNECTED && !activePacketCapture) {
             sendRawLine(enabled ? "settings -s SavePCAP disable" : "settings -s SavePCAP enable");
+            sendUiToast(enabled ? "Phone-Only Log ON" : "Heltec Flash Log ON");
         }
         notifyLoggingState();
     }
 
     public void setAutoPullPcap(boolean enabled) {
         localLogger.setAutoPullPcap(enabled);
+        if (connState == ConnState.CONNECTED) {
+            sendUiToast(enabled ? "Auto-Pull PCAP ON" : "Auto-Pull PCAP OFF");
+        }
         notifyLoggingState();
     }
 
@@ -199,11 +265,16 @@ public final class FieldhubBleManager {
                 manualPhoneGps = false;
                 String err = phoneLocation.getSnapshot().error;
                 if (!err.isEmpty()) notifyToast(err);
+            } else if (connState == ConnState.CONNECTED) {
+                sendUiToast("Phone GPS ON");
             }
             return ok;
         } else {
             if (!localLogger.isWardriveActive()) {
                 phoneLocation.stop();
+            }
+            if (connState == ConnState.CONNECTED) {
+                sendUiToast("Phone GPS OFF");
             }
             return true;
         }
@@ -247,6 +318,7 @@ public final class FieldhubBleManager {
         }
         appendConsole("[APP] Phone-GPS Wardrive started -> " + csvName + "\n");
         appendConsole("> sniffbeacon (Phone GPS WiGLE logging)\n");
+        sendControl("fh ui wd 1");
         sendRawLine("sniffbeacon");
 
         notifyLoggingState();
@@ -273,6 +345,7 @@ public final class FieldhubBleManager {
         }
 
         if (connState == ConnState.CONNECTED) {
+            if (wasWardrive) sendControl("fh ui wd 0");
             sendControl("fh stop");
             if (activePacketCapture) {
                 activePacketCapture = false;
@@ -632,6 +705,9 @@ public final class FieldhubBleManager {
                     sendControl("fh net");
                     sendControl("fh files");
                     sendControl("fh macros");
+                    sendControl("fh portals");
+                    sendControl("fh targets");
+                    sendControl("fh ui sync");
                 });
             });
         }
@@ -809,15 +885,33 @@ public final class FieldhubBleManager {
                 dlCrc = null;
                 notifyDownload();
                 pumpAutoPullQueue();
+            } else if (line.startsWith("@FH:UI:")) {
+                latestUi = FieldhubModels.UiSyncState.fromJson(new JSONObject(line.substring(7)));
+                for (Listener l : listeners) l.onUiSynced(latestUi);
+            } else if (line.startsWith("@FH:PORTALS:")) {
+                latestPortals = FieldhubModels.PortalState.fromJson(new JSONObject(line.substring(12)));
+                for (Listener l : listeners) l.onPortalsUpdated(latestPortals);
+            } else if (line.startsWith("@FH:TARGETS:")) {
+                latestTargets = FieldhubModels.TargetInventory.fromJson(new JSONObject(line.substring(12)));
+                for (Listener l : listeners) l.onTargetsUpdated(latestTargets);
+            } else if (line.startsWith("@FH:OUI:")) {
+                FieldhubModels.OuiLookupResult res =
+                        FieldhubModels.OuiLookupResult.fromJson(new JSONObject(line.substring(8)));
+                for (Listener l : listeners) l.onOuiLookupResult(res);
             } else if (line.startsWith("@FH:EVENT:")) {
                 JSONObject o = new JSONObject(line.substring(10));
-                if ("bt_pause".equals(o.optString("type"))) {
+                String evType = o.optString("type", "");
+                if ("bt_pause".equals(evType)) {
                     int timeout = o.optInt("timeout", 45);
                     if (timeout > 0) {
                         btPauseUntilMs = System.currentTimeMillis() + timeout * 1000L;
                     }
                     setConnState(ConnState.BT_PAUSED, "BT scan started (" +
                             (timeout > 0 ? (timeout + "s auto-resume") : "hold PRG 5s to resume") + ")");
+                } else if ("wd_start".equals(evType)) {
+                    for (Listener l : listeners) l.onRemoteWardriveRequested(true);
+                } else if ("wd_stop".equals(evType)) {
+                    for (Listener l : listeners) l.onRemoteWardriveRequested(false);
                 }
             } else if (line.startsWith("@FH:ERR:")) {
                 JSONObject o = new JSONObject(line.substring(8));
@@ -826,8 +920,15 @@ public final class FieldhubBleManager {
                 appendConsole("[ERR] " + msg + "\n");
             } else if (line.startsWith("@FH:ACK:")) {
                 JSONObject o = new JSONObject(line.substring(8));
+                String cmd = o.optString("cmd", "");
                 String msg = o.optString("msg", "");
-                if (!msg.isEmpty()) notifyToast(msg);
+                if ("put_end".equals(cmd)) {
+                    String saved = o.optString("path", "");
+                    long sz = o.optLong("size", 0);
+                    notifyToast("Uploaded " + saved + " (" + sz + " B)");
+                } else if (!msg.isEmpty()) {
+                    notifyToast(msg);
+                }
             }
         } catch (Exception e) {
             appendConsole("[APP] JSON parse error: " + e.getMessage() + "\n");

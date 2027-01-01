@@ -236,6 +236,7 @@ public class ReticulumFragment extends Fragment implements FieldhubBleManager.Li
                         R.color.fh_surface_alt);
                 b.setOnClickListener(v -> {
                     etTo.setText(p.hash);
+                    ble.sendUiToast("Peer: " + p.name);
                     Toast.makeText(ctx, "Selected " + p.name, Toast.LENGTH_SHORT).show();
                 });
                 peersBox.addView(b);
