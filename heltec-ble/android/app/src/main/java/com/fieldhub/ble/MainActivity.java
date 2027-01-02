@@ -164,8 +164,8 @@ public class MainActivity extends AppCompatActivity
         btnCellMute = findViewById(R.id.btn_cell_mute);
         btnCellInspect.setOnClickListener(v -> openCellSentinelDialog());
         btnCellTrust.setOnClickListener(v -> {
-            cellEngine.trustCurrentTower();
-            Toast.makeText(this, "Trusted current serving tower", Toast.LENGTH_SHORT).show();
+            String msg = cellEngine.trustCurrentArea();
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
         });
         btnCellMute.setOnClickListener(v -> {
             boolean next = !cellEngine.isMuted();

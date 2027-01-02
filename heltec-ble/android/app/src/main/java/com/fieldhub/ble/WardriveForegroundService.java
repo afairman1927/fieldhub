@@ -113,7 +113,7 @@ public class WardriveForegroundService extends Service {
                 .setContentTitle(title != null && !title.isEmpty() ? title : "FIELDHUB Cell Guard Anomaly")
                 .setContentText(detail != null ? detail : "Suspicious cellular network anomaly detected")
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(
-                        (detail != null ? detail : "") + "\nTap to inspect serving/neighbor telemetry or trust tower."))
+                        (detail != null ? detail : "") + "\nTap to inspect telemetry or Trust Area / Home Zone."))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

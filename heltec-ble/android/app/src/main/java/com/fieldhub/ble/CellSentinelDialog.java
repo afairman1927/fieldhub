@@ -72,12 +72,14 @@ public final class CellSentinelDialog {
         ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
 
         MaterialButton btnStartStop = smallBtn(ctx, d, "Start Guard", R.color.fh_green);
+        MaterialButton btnTrust = smallBtn(ctx, d, "Trust Area", R.color.fh_primary);
+        MaterialButton btnLearn = smallBtn(ctx, d, "Learn 2m", R.color.fh_primary_dark);
         MaterialButton btnMute = smallBtn(ctx, d, "Mute SFX", R.color.fh_surface_alt);
-        MaterialButton btnTrust = smallBtn(ctx, d, "Trust Tower", R.color.fh_primary);
-        MaterialButton btnMap = smallBtn(ctx, d, "Plot on Map", R.color.fh_primary_dark);
+        MaterialButton btnMap = smallBtn(ctx, d, "Plot Map", R.color.fh_surface_alt);
         ctrlRow.addView(btnStartStop);
-        ctrlRow.addView(btnMute);
         ctrlRow.addView(btnTrust);
+        ctrlRow.addView(btnLearn);
+        ctrlRow.addView(btnMute);
         ctrlRow.addView(btnMap);
         ctrlScroll.addView(ctrlRow);
         headerCard.addView(ctrlScroll);
@@ -201,13 +203,17 @@ public final class CellSentinelDialog {
         });
 
         btnTrust.setOnClickListener(v -> {
-            CellSentinelEngine.Snapshot cur = engine.getSnapshot();
-            if (cur.serving == null) {
-                Toast.makeText(ctx, "No serving cell to whitelist yet", Toast.LENGTH_SHORT).show();
-                return;
+            String msg = engine.trustCurrentArea();
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+        });
+
+        btnLearn.setOnClickListener(v -> {
+            if (!engine.isRunning()) {
+                if (hostActivity != null) hostActivity.requestPermissionsAndStartCellGuard();
+                else engine.start();
             }
-            engine.trustCurrentTower();
-            Toast.makeText(ctx, "Whitelisted tower " + cur.serving.towerKey(), Toast.LENGTH_SHORT).show();
+            engine.startAreaLearningWindow();
+            Toast.makeText(ctx, "Learning nearby towers, bands & carrier PLMNs for 2 minutes", Toast.LENGTH_LONG).show();
         });
 
         btnMap.setOnClickListener(v -> {
@@ -241,10 +247,10 @@ public final class CellSentinelDialog {
 
         btnClearDb.setOnClickListener(v -> new AlertDialog.Builder(ctx)
                 .setTitle("Reset Cell Guard Baseline?")
-                .setMessage("Clears learned towers, whitelisted towers, and anomaly log history. OpenCelliD index stays intact.")
+                .setMessage("Clears learned towers, trusted Safe Zones, carrier PLMNs, and anomaly log history. OpenCelliD index stays intact.")
                 .setPositiveButton("Reset", (dg, w) -> {
                     engine.clearBaseline();
-                    Toast.makeText(ctx, "Baseline & anomaly log cleared", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, "Baseline, Safe Zones & anomaly log cleared", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show());
@@ -257,11 +263,15 @@ public final class CellSentinelDialog {
             int lvlCol = R.color.fh_text_muted;
             if ("CRITICAL".equals(snap.threatLevel)) lvlCol = R.color.fh_red;
             else if ("ELEVATED".equals(snap.threatLevel)) lvlCol = R.color.fh_amber;
+            else if ("LEARNING".equals(snap.threatLevel)) lvlCol = R.color.fh_primary;
             else if ("CLEAR".equals(snap.threatLevel)) lvlCol = R.color.fh_green;
 
+            String extraTag = snap.learningActive
+                    ? (" [LEARN " + snap.learningRemSec + "s]")
+                    : (snap.inSafeZone ? (" [" + snap.safeZoneLabel + "]")
+                    : (snap.servingTrusted ? " [TRUSTED]" : ""));
             tvBadge.setText(String.format(Locale.US, "%s · Score %d/100%s",
-                    snap.threatLevel, snap.threatScore,
-                    snap.servingTrusted ? " [TRUSTED]" : ""));
+                    snap.threatLevel, snap.threatScore, extraTag));
             tvBadge.setTextColor(ContextCompat.getColor(ctx, lvlCol));
             pbScore.setProgress(snap.threatScore);
             tvSummary.setText(snap.permMissing.isEmpty() ? snap.statusSummary : snap.permMissing);
@@ -343,8 +353,9 @@ public final class CellSentinelDialog {
 
             // DB stats
             tvDbStats.setText(String.format(Locale.US,
-                    "Learned Baseline: %d towers · Trusted: %d · OpenCelliD DB: %d\nSession CSV: %s (%d rows logged)",
-                    snap.baselineCount, snap.trustedCount, snap.openCellIdCount,
+                    "Baseline: %d towers (%d trusted) · Safe Zones: %d · PLMNs: %d · OpenCelliD: %d\nSession CSV: %s (%d rows logged)",
+                    snap.baselineCount, snap.trustedCount, snap.safeZoneCount, snap.trustedPlmnCount,
+                    snap.openCellIdCount,
                     snap.activeCsvName.isEmpty() ? "idle" : snap.activeCsvName, snap.loggedRows));
 
             // Recent anomalies

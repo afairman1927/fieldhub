@@ -118,14 +118,10 @@ public class TelemetryFragment extends Fragment
         MaterialButton btnOpenCell = actionBtn(ctx, "Open Cell Guard", R.color.fh_primary);
         btnOpenCell.setOnClickListener(v -> CellSentinelDialog.show(
                 ctx, (getActivity() instanceof MainActivity) ? (MainActivity) getActivity() : null));
-        MaterialButton btnTrustCell = actionBtn(ctx, "Trust Tower", R.color.fh_surface_alt);
+        MaterialButton btnTrustCell = actionBtn(ctx, "Trust Area", R.color.fh_surface_alt);
         btnTrustCell.setOnClickListener(v -> {
-            if (currentCell.serving == null) {
-                Toast.makeText(ctx, "No serving cell yet", Toast.LENGTH_SHORT).show();
-            } else {
-                cellEngine.trustCurrentTower();
-                Toast.makeText(ctx, "Trusted " + currentCell.serving.towerKey(), Toast.LENGTH_SHORT).show();
-            }
+            String msg = cellEngine.trustCurrentArea();
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
         });
         MaterialButton btn2gSettings = actionBtn(ctx, "2G Settings", R.color.fh_amber);
         btn2gSettings.setOnClickListener(v -> CellSentinelDialog.openMobileNetworkSettings(ctx));
@@ -285,6 +281,7 @@ public class TelemetryFragment extends Fragment
         int lvlColor = R.color.fh_text_muted;
         if ("CRITICAL".equals(currentCell.threatLevel)) lvlColor = R.color.fh_red;
         else if ("ELEVATED".equals(currentCell.threatLevel)) lvlColor = R.color.fh_amber;
+        else if ("LEARNING".equals(currentCell.threatLevel)) lvlColor = R.color.fh_primary;
         else if ("CLEAR".equals(currentCell.threatLevel)) lvlColor = R.color.fh_green;
 
         String statusTxt = !currentCell.permMissing.isEmpty()
@@ -308,9 +305,9 @@ public class TelemetryFragment extends Fragment
         }
 
         tvCellHardening.setText(String.format(Locale.US,
-                "Baseline: %d towers (%d trusted) · Anomalies: %d · %s",
+                "Baseline: %d (%d trusted) · Zones: %d · PLMNs: %d · %s",
                 currentCell.baselineCount, currentCell.trustedCount,
-                currentCell.recentAnomalies.size(), currentCell.allow2gStatus));
+                currentCell.safeZoneCount, currentCell.trustedPlmnCount, currentCell.allow2gStatus));
     }
 
     @Override

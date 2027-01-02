@@ -55,8 +55,10 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -69,13 +71,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Non-Root Android Cell-Site Simulator / IMSI-Catcher Heuristic Anomaly Detector ("Cell Guard").
+ * Non-Root Android Cell-Site Simulator / IMSI-Catcher Heuristic Anomaly Detector ("Cell Guard", v3.1.3).
  *
- * Uses official Android 12-15 (API 31-35) TelephonyManager APIs passively (zero extra hardware,
- * zero root required) to observe serving + neighbor cells across 5G NR, 4G LTE, 3G WCDMA, and
- * 2G GSM, evaluate multi-factor anomaly heuristics against a persistent local tower baseline
- * (and optional offline OpenCelliD / BeaconDB CSV), fire background alerts & notifications,
- * and log GPS-tagged WiGLE-compatible CSV sessions for the FIELDHUB Map Atlas.
+ * Key v3.1.3 calibration & false-positive hardening:
+ * - MVNO & US multi-PLMN carrier-group awareness (AT&T/FirstNet, T-Mobile/Sprint, Verizon, Dish/Boost)
+ *   plus learned trusted PLMNs so sibling-PLMN towers never spam MCC/MNC mismatch alerts.
+ * - Eliminates RRC-idle TA=0 and normal 4G/5G zero-neighbor false positives.
+ * - Deterministic multi-registered 5G NSA cell ordering + same-RAT TAC/flip-flop tracking so normal
+ *   LTE<->NR and multi-band sector hopping while stationary never false-fires.
+ * - 2-minute Auto-Learn calibration window on fresh baseline (or manual "Learn Area"), 1-tap
+ *   "Trust Area / Home Zone" (whitelists all visible towers/bands + PLMN + 500 m Safe Zone), and
+ *   deduplicated heads-up notifications (once per incident with 5-minute cooldown).
  */
 public final class CellSentinelEngine {
 
@@ -84,7 +90,7 @@ public final class CellSentinelEngine {
     }
 
     public static final class CellSample {
-        public String rat = "UNKNOWN";       // "5G NR", "4G LTE", "3G WCDMA", "2G GSM"
+        public String rat = "UNKNOWN";       // "5G NR", "5G NSA (LTE)", "4G LTE", "3G WCDMA", "2G GSM"
         public String ratShort = "UNK";      // "NR", "LTE", "WCDMA", "GSM"
         public String mcc = "";
         public String mnc = "";
@@ -102,6 +108,10 @@ public final class CellSentinelEngine {
 
         public String towerKey() {
             return mcc + "-" + mnc + "-" + ratShort + "-" + tacOrLac + "-" + cellId;
+        }
+
+        public String plmn() {
+            return mcc + mnc;
         }
 
         public String openCellKey() {
@@ -181,6 +191,14 @@ public final class CellSentinelEngine {
         public String lastReason = "";
     }
 
+    public static final class SafeZone {
+        public String label = "Home Zone";
+        public double lat = 0.0;
+        public double lon = 0.0;
+        public float radiusMeters = 500f;
+        public long createdMs = 0L;
+    }
+
     public static final class Snapshot {
         public boolean running = false;
         public boolean modemAvailable = true;
@@ -191,8 +209,13 @@ public final class CellSentinelEngine {
         public boolean batteryUnrestricted = false;
         public String allow2gStatus = "Check in Android Mobile Settings";
 
+        public boolean learningActive = false;
+        public int learningRemSec = 0;
+        public boolean inSafeZone = false;
+        public String safeZoneLabel = "";
+
         public int threatScore = 0;
-        public String threatLevel = "IDLE"; // IDLE, CLEAR, ELEVATED, CRITICAL
+        public String threatLevel = "IDLE"; // IDLE, LEARNING, CLEAR, ELEVATED, CRITICAL
         public String statusSummary = "Cell Guard standby";
         public String simOperator = "";
         public String simCarrier = "";
@@ -209,6 +232,8 @@ public final class CellSentinelEngine {
 
         public int baselineCount = 0;
         public int trustedCount = 0;
+        public int safeZoneCount = 0;
+        public int trustedPlmnCount = 0;
         public int openCellIdCount = 0;
         public boolean servingTrusted = false;
         public String activeCsvName = "";
@@ -230,9 +255,30 @@ public final class CellSentinelEngine {
 
     private static final long POLL_INTERVAL_MS = 4000L;
     private static final long ALERT_HOLD_MS = 12_000L;
-    private static final long FLIPFLOP_WINDOW_MS = 20_000L;
+    private static final long SAME_INCIDENT_NOTIF_COOLDOWN_MS = 5 * 60_000L; // 5 minutes per incident
+    private static final long MIN_ANY_NOTIF_GAP_MS = 30_000L;                // 30s anti-storm floor
+    private static final long LEARN_DURATION_MS = 2 * 60_000L;               // 2-minute area calibration
+    private static final long FLIPFLOP_WINDOW_MS = 30_000L;
     private static final int MAX_BASELINE_TOWERS = 2500;
     private static final int MAX_ANOMALY_HISTORY = 120;
+
+    // Legitimate US sibling-PLMN carrier groups (prevents false MCC/MNC alerts on multi-PLMN carriers & MVNOs)
+    private static final Set<String> GROUP_TMO = new HashSet<>(Arrays.asList(
+            "310260", "310240", "310160", "310200", "310210", "310220", "310230",
+            "310250", "310270", "310310", "310490", "310660", "310800",
+            "311490", "311882", "312250", "312530", "313340"
+    ));
+    private static final Set<String> GROUP_ATT = new HashSet<>(Arrays.asList(
+            "310410", "310070", "310090", "310150", "310170", "310280", "310380",
+            "310560", "310680", "310950", "311180", "312670",
+            "313100", "313110", "313120", "313130", "313140", "313340"
+    ));
+    private static final Set<String> GROUP_VZW = new HashSet<>(Arrays.asList(
+            "311480", "311481", "311482", "311483", "311484", "311485", "311486", "311487", "311488", "311489",
+            "310004", "310005", "310010", "310012", "310013",
+            "311110", "311270", "311271", "311272", "311273", "311274", "311275", "311276", "311277", "311278", "311279",
+            "311280", "311281", "311282", "311283", "311284", "311285", "311286", "311287", "311288", "311289", "311390"
+    ));
 
     private static volatile CellSentinelEngine instance;
 
@@ -248,9 +294,13 @@ public final class CellSentinelEngine {
     private final SimpleDateFormat utcIsoFmt;
 
     private final Map<String, BaselineTower> baseline = new LinkedHashMap<>();
+    private final Set<String> trustedPlmns = new HashSet<>();
+    private final List<SafeZone> safeZones = new ArrayList<>();
     private final Set<String> openCellIdIndex = new HashSet<>();
     private final List<AnomalyEvent> anomalyHistory = new ArrayList<>();
-    private final ArrayDeque<Long> recentSwitchTimes = new ArrayDeque<>();
+    private final ArrayDeque<Long> recentNovelSwitchTimes = new ArrayDeque<>();
+    private final Map<String, Long> recentSeenTowerTimes = new HashMap<>();
+    private final Map<String, Long> recentSeenTacTimes = new HashMap<>();
 
     private TelephonyCallback activeCallback;
     private boolean running = false;
@@ -259,6 +309,7 @@ public final class CellSentinelEngine {
     private boolean muted = false;
     private boolean autoStartWithWardrive = true;
     private boolean relayToOled = true;
+    private long learningUntilMs = 0L;
 
     private String simOperator = "";
     private String simCarrier = "";
@@ -275,9 +326,12 @@ public final class CellSentinelEngine {
     private int currentScore = 0;
     private String currentLevel = "IDLE";
     private String currentSummary = "Cell Guard standby";
+    private boolean currentInSafeZone = false;
+    private String currentSafeZoneLabel = "";
 
-    // Tracking previous state for transition heuristics
+    // Previous same-RAT state for transition heuristics
     private String prevTowerKey = "";
+    private String prevRatShort = "";
     private String prevMccMnc = "";
     private int prevTac = -1;
     private long prevTacChangeRefMs = 0L;
@@ -295,13 +349,14 @@ public final class CellSentinelEngine {
     private long lastLoggedMs = 0L;
     private long lastDbSaveMs = 0L;
 
-    // Active alert banner / audio / haptic / OLED toast relay state
+    // Active alert banner / deduplicated notification / audio / haptic / OLED relay state
     private ToneGenerator toneGenerator;
     private boolean alertActive = false;
     private boolean flashInverted = false;
     private long lastCriticalAtMs = 0L;
     private long lastRadarPulseMs = 0L;
     private long lastNotifAtMs = 0L;
+    private String lastNotifIncidentKey = "";
     private long lastOledRelayMs = 0L;
     private String alertHeadline = "";
     private String alertDetail = "";
@@ -326,7 +381,7 @@ public final class CellSentinelEngine {
                 return;
             }
             flashInverted = !flashInverted;
-            if (!muted && (now - lastRadarPulseMs >= 1300L)) {
+            if (!muted && (now - lastRadarPulseMs >= 1600L)) {
                 lastRadarPulseMs = now;
                 fireRadarAndHaptics();
             }
@@ -423,6 +478,18 @@ public final class CellSentinelEngine {
         return modemAvailable;
     }
 
+    /** Manually trigger a 2-minute silent area calibration window (maps nearby bands/sectors & carrier PLMNs). */
+    public void startAreaLearningWindow() {
+        learningUntilMs = System.currentTimeMillis() + LEARN_DURATION_MS;
+        clearAlert();
+        WardriveForegroundService.cancelCellAlert(appContext);
+        if (running) {
+            currentLevel = "LEARNING";
+            currentSummary = "Learning nearby towers & carrier PLMNs (2m)...";
+            notifyListeners();
+        }
+    }
+
     @SuppressLint("MissingPermission")
     public synchronized boolean start() {
         if (running) return true;
@@ -443,11 +510,28 @@ public final class CellSentinelEngine {
 
         permMissing = "";
         running = true;
-        currentLevel = "CLEAR";
-        currentSummary = "Scanning cellular radio...";
-        recentSwitchTimes.clear();
+        recentNovelSwitchTimes.clear();
+        recentSeenTowerTimes.clear();
+        recentSeenTacTimes.clear();
+        lastNotifIncidentKey = "";
 
         readOperatorMetadata();
+        seedOperatorPlmns();
+
+        // Auto-enter 2-minute Learn Mode when starting with a brand-new/small baseline
+        boolean freshBaseline;
+        synchronized (baseline) {
+            freshBaseline = baseline.size() < 4;
+        }
+        if (freshBaseline) {
+            learningUntilMs = System.currentTimeMillis() + LEARN_DURATION_MS;
+            currentLevel = "LEARNING";
+            currentSummary = "Calibrating local towers & carrier PLMNs (2m)...";
+        } else {
+            currentLevel = "CLEAR";
+            currentSummary = "Scanning cellular radio...";
+        }
+
         openSessionCsv();
 
         try {
@@ -456,7 +540,7 @@ public final class CellSentinelEngine {
         } catch (Exception ignored) {}
 
         startLightweightBgLocation();
-        WardriveForegroundService.updateCellGuard(appContext, true, "Scanning cellular radio...");
+        WardriveForegroundService.updateCellGuard(appContext, true, currentSummary);
 
         ui.removeCallbacks(pollRunnable);
         ui.post(pollRunnable);
@@ -467,6 +551,7 @@ public final class CellSentinelEngine {
     public synchronized void stop() {
         if (!running) return;
         running = false;
+        learningUntilMs = 0L;
         ui.removeCallbacks(pollRunnable);
         stopLightweightBgLocation();
 
@@ -490,46 +575,97 @@ public final class CellSentinelEngine {
         notifyListeners();
     }
 
-    public void trustCurrentTower() {
+    /**
+     * 1-tap Trust Current Area / Home Zone:
+     * - Whitelists the serving tower AND all currently visible neighbor cells/bands.
+     * - Adds current serving PLMN, registered netOperator, and simOperator to trustedPlmns.
+     * - Saves a 500 m Home/Area Safe Zone at current GPS coordinates (if available) so normal
+     *   multi-band home tower behavior never false-alarms while genuine 2G downgrades / test MCCs still alert.
+     */
+    public String trustCurrentArea() {
         CellSample s = currentServing;
-        if (s == null) return;
-        String key = s.towerKey();
+        int whitelistedTowers = 0;
         synchronized (baseline) {
-            BaselineTower bt = baseline.get(key);
-            if (bt == null) {
-                bt = createBaselineFromSample(s);
-                baseline.put(key, bt);
+            if (s != null) {
+                markTrustedLocked(s);
+                whitelistedTowers++;
             }
-            bt.trusted = true;
-            bt.lastScore = 0;
-            bt.lastReason = "Trusted by user";
+            for (CellSample nb : currentNeighbors) {
+                if (nb != null && nb.cellId >= 0) {
+                    markTrustedLocked(nb);
+                    whitelistedTowers++;
+                }
+            }
         }
+        synchronized (trustedPlmns) {
+            if (s != null && !s.plmn().isEmpty()) trustedPlmns.add(s.plmn());
+            if (!netOperator.isEmpty()) trustedPlmns.add(netOperator);
+            if (!simOperator.isEmpty()) trustedPlmns.add(simOperator);
+        }
+
+        LocationFix fix = obtainBestLocation();
+        boolean addedZone = false;
+        if (fix.valid) {
+            synchronized (safeZones) {
+                boolean alreadyInside = false;
+                for (SafeZone z : safeZones) {
+                    if (haversineMeters(z.lat, z.lon, fix.lat, fix.lon) < z.radiusMeters) {
+                        alreadyInside = true;
+                        break;
+                    }
+                }
+                if (!alreadyInside) {
+                    SafeZone z = new SafeZone();
+                    z.label = "Safe Zone #" + (safeZones.size() + 1);
+                    z.lat = fix.lat;
+                    z.lon = fix.lon;
+                    z.radiusMeters = 500f;
+                    z.createdMs = System.currentTimeMillis();
+                    safeZones.add(z);
+                    addedZone = true;
+                }
+            }
+        }
+
         clearAlert();
+        lastNotifIncidentKey = "";
         WardriveForegroundService.cancelCellAlert(appContext);
         bg.execute(this::saveBaselineDb);
-        // Re-evaluate immediately so score drops to 0
+
         if (currentServing != null) {
             processCellList(buildCurrentCellListSynthetic());
         } else {
             notifyListeners();
         }
+        return String.format(Locale.US, "Trusted %d tower(s)/band(s), carrier PLMN%s",
+                whitelistedTowers, addedZone ? " + 500m Safe Zone" : "");
     }
 
-    public void untrustAllTowers() {
-        synchronized (baseline) {
-            for (BaselineTower bt : baseline.values()) bt.trusted = false;
-        }
-        bg.execute(this::saveBaselineDb);
-        notifyListeners();
+    /** Backwards-compatible helper called from quick buttons — trusts entire visible local area/PLMN. */
+    public void trustCurrentTower() {
+        trustCurrentArea();
     }
 
     public void clearBaseline() {
         synchronized (baseline) {
             baseline.clear();
         }
+        synchronized (safeZones) {
+            safeZones.clear();
+        }
+        synchronized (trustedPlmns) {
+            trustedPlmns.clear();
+        }
         synchronized (anomalyHistory) {
             anomalyHistory.clear();
         }
+        recentNovelSwitchTimes.clear();
+        recentSeenTowerTimes.clear();
+        recentSeenTacTimes.clear();
+        lastNotifIncidentKey = "";
+        seedOperatorPlmns();
+        clearAlert();
+        WardriveForegroundService.cancelCellAlert(appContext);
         bg.execute(this::saveBaselineDb);
         notifyListeners();
     }
@@ -584,10 +720,7 @@ public final class CellSentinelEngine {
         return pts;
     }
 
-    /**
-     * Import an offline OpenCelliD / BeaconDB CSV (radio,mcc,net,area,cell,...).
-     * Runs on caller's background thread and returns count of indexed towers.
-     */
+    /** Import an offline OpenCelliD / BeaconDB CSV (radio,mcc,net,area,cell,...). */
     public int importOpenCellIdCsv(InputStream is) throws Exception {
         Set<String> imported = new HashSet<>();
         try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
@@ -615,11 +748,11 @@ public final class CellSentinelEngine {
                 }
                 if (idxCell >= cols.length || idxArea >= cols.length) continue;
                 String mcc = cols[idxMcc].trim();
-                String mnc = cols[idxMnc].trim();
+                String mnc = normalizeMncForKey(cols[idxMnc].trim());
                 String area = cols[idxArea].trim();
                 String cell = cols[idxCell].trim();
                 if (mcc.isEmpty() || cell.isEmpty()) continue;
-                imported.add(mcc + ":" + normalizeMnc(mnc) + ":" + area + ":" + cell);
+                imported.add(mcc + ":" + mnc + ":" + area + ":" + cell);
                 if (imported.size() >= 250_000) break;
             }
         }
@@ -632,6 +765,7 @@ public final class CellSentinelEngine {
     }
 
     public Snapshot getSnapshot() {
+        long now = System.currentTimeMillis();
         Snapshot s = new Snapshot();
         s.running = running;
         s.modemAvailable = modemAvailable;
@@ -641,6 +775,11 @@ public final class CellSentinelEngine {
         s.relayToOled = relayToOled;
         s.batteryUnrestricted = checkBatteryUnrestricted();
         s.allow2gStatus = checkAllow2gStatus();
+
+        s.learningActive = running && learningUntilMs > now;
+        s.learningRemSec = s.learningActive ? (int) ((learningUntilMs - now + 999L) / 1000L) : 0;
+        s.inSafeZone = currentInSafeZone;
+        s.safeZoneLabel = currentSafeZoneLabel;
 
         s.threatScore = currentScore;
         s.threatLevel = currentLevel;
@@ -669,6 +808,12 @@ public final class CellSentinelEngine {
                 s.servingTrusted = bt != null && bt.trusted;
             }
         }
+        synchronized (safeZones) {
+            s.safeZoneCount = safeZones.size();
+        }
+        synchronized (trustedPlmns) {
+            s.trustedPlmnCount = trustedPlmns.size();
+        }
         synchronized (openCellIdIndex) {
             s.openCellIdCount = openCellIdIndex.size();
         }
@@ -678,7 +823,7 @@ public final class CellSentinelEngine {
         s.alertActive = alertActive;
         s.flashInverted = flashInverted;
         if (alertActive) {
-            long rem = Math.max(0L, ALERT_HOLD_MS - (System.currentTimeMillis() - lastCriticalAtMs));
+            long rem = Math.max(0L, ALERT_HOLD_MS - (now - lastCriticalAtMs));
             s.alertHoldRemSec = (int) ((rem + 999L) / 1000L);
         }
         s.alertHeadline = alertHeadline;
@@ -715,7 +860,7 @@ public final class CellSentinelEngine {
                 netCarrier = serviceState.getOperatorAlphaLong();
             }
             if (serviceState.getOperatorNumeric() != null && !serviceState.getOperatorNumeric().isEmpty()) {
-                netOperator = serviceState.getOperatorNumeric();
+                netOperator = serviceState.getOperatorNumeric().trim();
             }
             notifyListeners();
         }
@@ -775,6 +920,15 @@ public final class CellSentinelEngine {
         } catch (Exception ignored) {}
     }
 
+    private void seedOperatorPlmns() {
+        synchronized (trustedPlmns) {
+            if (!simOperator.isEmpty()) trustedPlmns.add(simOperator);
+            if (!netOperator.isEmpty() && !isTestMcc(extractMcc(netOperator))) {
+                trustedPlmns.add(netOperator);
+            }
+        }
+    }
+
     private List<CellSample> parseCellInfos(List<CellInfo> raw) {
         List<CellSample> out = new ArrayList<>();
         long now = System.currentTimeMillis();
@@ -790,7 +944,7 @@ public final class CellSentinelEngine {
                 s.rat = "5G NR";
                 s.ratShort = "NR";
                 s.mcc = nonNull(id.getMccString());
-                s.mnc = normalizeMnc(nonNull(id.getMncString()));
+                s.mnc = nonNull(id.getMncString());
                 s.tacOrLac = sanitizeInt(id.getTac());
                 s.cellId = sanitizeLong(id.getNci());
                 s.pciOrPsc = sanitizeInt(id.getPci());
@@ -809,7 +963,7 @@ public final class CellSentinelEngine {
                 s.rat = is5gNsa ? "5G NSA (LTE)" : "4G LTE";
                 s.ratShort = "LTE";
                 s.mcc = nonNull(id.getMccString());
-                s.mnc = normalizeMnc(nonNull(id.getMncString()));
+                s.mnc = nonNull(id.getMncString());
                 s.tacOrLac = sanitizeInt(id.getTac());
                 s.cellId = sanitizeInt(id.getCi());
                 s.pciOrPsc = sanitizeInt(id.getPci());
@@ -827,7 +981,7 @@ public final class CellSentinelEngine {
                 s.rat = "3G WCDMA";
                 s.ratShort = "WCDMA";
                 s.mcc = nonNull(id.getMccString());
-                s.mnc = normalizeMnc(nonNull(id.getMncString()));
+                s.mnc = nonNull(id.getMncString());
                 s.tacOrLac = sanitizeInt(id.getLac());
                 s.cellId = sanitizeInt(id.getCid());
                 s.pciOrPsc = sanitizeInt(id.getPsc());
@@ -842,7 +996,7 @@ public final class CellSentinelEngine {
                 s.rat = "2G GSM";
                 s.ratShort = "GSM";
                 s.mcc = nonNull(id.getMccString());
-                s.mnc = normalizeMnc(nonNull(id.getMncString()));
+                s.mnc = nonNull(id.getMncString());
                 s.tacOrLac = sanitizeInt(id.getLac());
                 s.cellId = sanitizeInt(id.getCid());
                 s.pciOrPsc = sanitizeInt(id.getBsic());
@@ -863,7 +1017,7 @@ public final class CellSentinelEngine {
         return list;
     }
 
-    // ---------- Multi-Factor Heuristic Analysis ----------
+    // ---------- Multi-Factor Heuristic Analysis (v3.1.3 Calibrated) ----------
 
     private void processCellList(List<CellSample> samples) {
         if (samples == null || samples.isEmpty()) {
@@ -872,51 +1026,86 @@ public final class CellSentinelEngine {
             return;
         }
 
-        CellSample serving = null;
+        // Separate registered vs neighbor cells. On 5G NSA / dual-band phones, multiple cells
+        // can be registered simultaneously — sort deterministically so index 0 doesn't flip-flop!
+        List<CellSample> registeredList = new ArrayList<>();
         List<CellSample> neighbors = new ArrayList<>();
         for (CellSample s : samples) {
-            if (s.registered && serving == null) {
-                serving = s;
-            } else {
-                neighbors.add(s);
-            }
+            if (s.registered) registeredList.add(s);
+            else neighbors.add(s);
         }
-        if (serving == null) {
+
+        CellSample serving;
+        if (!registeredList.isEmpty()) {
+            Collections.sort(registeredList, (a, b) -> {
+                int pa = ratSortPriority(a.ratShort);
+                int pb = ratSortPriority(b.ratShort);
+                if (pa != pb) return Integer.compare(pa, pb);
+                return Long.compare(a.cellId, b.cellId);
+            });
+            serving = registeredList.get(0);
+            for (int i = 1; i < registeredList.size(); i++) {
+                neighbors.add(registeredList.get(i));
+            }
+        } else {
             serving = samples.get(0);
             neighbors = new ArrayList<>(samples.subList(1, samples.size()));
         }
 
-        // Fill MCC/MNC fallback from networkOperator when modem omits string fields
-        if (serving.mcc.isEmpty() && netOperator.length() >= 5) {
-            serving.mcc = netOperator.substring(0, 3);
-            serving.mnc = normalizeMnc(netOperator.substring(3));
+        // Fill MCC/MNC fallback from networkOperator when modem omits string fields (common on 5G NR)
+        if ((serving.mcc.isEmpty() || serving.mnc.isEmpty()) && netOperator.length() >= 5) {
+            if (serving.mcc.isEmpty()) serving.mcc = netOperator.substring(0, 3);
+            if (serving.mnc.isEmpty()) serving.mnc = netOperator.substring(3);
         }
 
-        // Sort neighbors strongest first
         Collections.sort(neighbors, (a, b) -> Integer.compare(b.dbm, a.dbm));
 
         LocationFix fix = obtainBestLocation();
         long now = System.currentTimeMillis();
+        boolean isLearning = learningUntilMs > now;
         String key = serving.towerKey();
-        String mccMnc = serving.mcc + serving.mnc;
+        String mccMnc = serving.plmn();
+
+        // Check if currently inside a user-trusted Safe Zone (e.g., Home / Work 500 m radius)
+        SafeZone matchedZone = findSafeZone(fix);
+        currentInSafeZone = matchedZone != null;
+        currentSafeZoneLabel = matchedZone != null ? matchedZone.label : "";
+
+        // During Learn Mode, automatically record legitimate carrier PLMNs (except test MCCs)
+        if (isLearning && !mccMnc.isEmpty() && !isTestMcc(serving.mcc)) {
+            synchronized (trustedPlmns) {
+                trustedPlmns.add(mccMnc);
+                if (!netOperator.isEmpty()) trustedPlmns.add(netOperator);
+            }
+        }
 
         // Track high-generation baseline & neighbor counts
         if ("NR".equals(serving.ratShort) || "LTE".equals(serving.ratShort)) {
-            if (serving.dbm > -112) {
-                lastStrong4g5gMs = now;
-            }
+            if (serving.dbm > -115) lastStrong4g5gMs = now;
         }
         if (neighbors.size() > recentMaxNeighbors) {
             recentMaxNeighbors = neighbors.size();
         }
 
-        // Track serving tower switches for flip-flop detection
-        boolean towerChanged = !prevTowerKey.isEmpty() && !prevTowerKey.equals(key);
-        if (towerChanged) {
-            recentSwitchTimes.addLast(now);
+        // Track ONLY novel same-RAT switches (ignore routine bouncing among recently seen home sectors/bands)
+        boolean seenRecently = recentSeenTowerTimes.containsKey(key)
+                && (now - recentSeenTowerTimes.get(key)) < 180_000L;
+        boolean sameRatSwitch = !prevTowerKey.isEmpty()
+                && !prevTowerKey.equals(key)
+                && prevRatShort.equals(serving.ratShort);
+        if (sameRatSwitch && !seenRecently) {
+            recentNovelSwitchTimes.addLast(now);
         }
-        while (!recentSwitchTimes.isEmpty() && (now - recentSwitchTimes.peekFirst()) > FLIPFLOP_WINDOW_MS) {
-            recentSwitchTimes.removeFirst();
+        recentSeenTowerTimes.put(key, now);
+        while (!recentNovelSwitchTimes.isEmpty() && (now - recentNovelSwitchTimes.peekFirst()) > FLIPFLOP_WINDOW_MS) {
+            recentNovelSwitchTimes.removeFirst();
+        }
+
+        String tacKey = serving.ratShort + ":" + mccMnc + ":" + serving.tacOrLac;
+        boolean tacSeenRecently = recentSeenTacTimes.containsKey(tacKey)
+                && (now - recentSeenTacTimes.get(tacKey)) < 300_000L;
+        if (serving.tacOrLac > 0) {
+            recentSeenTacTimes.put(tacKey, now);
         }
 
         // Check movement since previous serving tower observation
@@ -929,160 +1118,181 @@ public final class CellSentinelEngine {
             stationary = true;
         }
 
-        // Lookup existing baseline record (before mutating)
+        // Lookup existing baseline record
         BaselineTower existing;
         boolean knownInBaseline;
         boolean isTrusted;
         int priorSeenCount;
-        int priorMaxNeighbors;
         synchronized (baseline) {
             existing = baseline.get(key);
             knownInBaseline = existing != null;
             isTrusted = existing != null && existing.trusted;
             priorSeenCount = existing != null ? existing.seenCount : 0;
-            priorMaxNeighbors = existing != null ? existing.maxNeighbors : 0;
         }
         boolean hasOpenCellDb;
         boolean inOpenCellDb;
         synchronized (openCellIdIndex) {
             hasOpenCellDb = !openCellIdIndex.isEmpty();
-            inOpenCellDb = hasOpenCellDb && openCellIdIndex.contains(serving.openCellKey());
+            inOpenCellDb = hasOpenCellDb && openCellIdIndex.contains(
+                    serving.mcc + ":" + normalizeMncForKey(serving.mnc) + ":" + serving.tacOrLac + ":" + serving.cellId);
         }
 
         List<RuleHit> rules = new ArrayList<>();
         int score = 0;
         List<String> triggeredReasons = new ArrayList<>();
+        boolean hardDangerTriggered = false; // Genuine 2G GSM serving cell or Test/Invalid MCC
 
-        if (isTrusted) {
-            rules.add(new RuleHit("trusted", "Trusted Tower Whitelist", 0, 0, false,
-                    "Whitelisted by user — alerts suppressed for " + key));
+        // 1. Forced 2G GSM Downgrade (+65) — ALWAYS evaluated (even in Safe Zone / Learn Mode!)
+        // Only checks actual serving cell RAT (ignores noisy legacy voiceRat on 4G/5G/Wi-Fi Calling)
+        boolean is2gServing = "GSM".equals(serving.ratShort);
+        boolean usMcc = isUsMcc(serving.mcc);
+        boolean recent4g5g = lastStrong4g5gMs > 0 && (now - lastStrong4g5gMs) < 15 * 60_000L;
+        if (is2gServing) {
+            int pts = (recent4g5g || usMcc) ? 65 : 55;
+            score += pts;
+            hardDangerTriggered = true;
+            String d = recent4g5g
+                    ? "Serving cell dropped from 4G/5G to 2G GSM (classic downgrade vector)"
+                    : (usMcc ? "2G GSM serving cell active on US MCC (2G largely sunset)" : "2G GSM serving cell active");
+            rules.add(new RuleHit("downgrade_2g", "2G GSM Downgrade", 65, pts, true, d));
+            triggeredReasons.add("2G GSM (+" + pts + ")");
         } else {
-            // 1. Forced 2G Downgrade (+65)
-            boolean is2g = "GSM".equals(serving.ratShort)
-                    || voiceRat.startsWith("2G") || dataRat.startsWith("2G");
-            boolean usMcc = serving.mcc.startsWith("310") || serving.mcc.startsWith("311")
-                    || serving.mcc.startsWith("312") || serving.mcc.startsWith("313")
-                    || serving.mcc.startsWith("316");
-            boolean recent4g5g = lastStrong4g5gMs > 0 && (now - lastStrong4g5gMs) < 15 * 60_000L;
-            if (is2g) {
-                int pts = (recent4g5g || usMcc) ? 65 : 50;
-                score += pts;
-                String d = recent4g5g
-                        ? "Dropped from 4G/5G to 2G GSM (classic downgrade vector)"
-                        : (usMcc ? "2G GSM active on US MCC (2G largely sunset)" : "2G GSM detected");
-                rules.add(new RuleHit("downgrade_2g", "2G Forced Downgrade", 65, pts, true, d));
-                triggeredReasons.add("2G DOWNGRADE (+" + pts + ")");
-            } else {
-                rules.add(new RuleHit("downgrade_2g", "2G Forced Downgrade", 65, 0, false, "OK (" + serving.rat + ")"));
-            }
+            rules.add(new RuleHit("downgrade_2g", "2G GSM Downgrade", 65, 0, false, "OK (" + serving.rat + ")"));
+        }
 
-            // 2. Legacy 3G Downgrade (+35)
+        // 2. Test/Invalid MCC & Foreign Operator Check — ALWAYS evaluates Test MCC!
+        boolean testMcc = isTestMcc(serving.mcc);
+        String simMcc = extractMcc(simOperator);
+        boolean sameCountry = !simMcc.isEmpty() && !serving.mcc.isEmpty()
+                && (simMcc.equals(serving.mcc) || (isUsMcc(simMcc) && isUsMcc(serving.mcc)));
+        boolean knownCarrier = isKnownLegitimatePlmn(mccMnc);
+
+        if (testMcc) {
+            score += 65;
+            hardDangerTriggered = true;
+            rules.add(new RuleHit("op_mismatch", "MCC/MNC Operator Check", 65, 65, true,
+                    "Test/lab MCC " + serving.mcc + "-" + serving.mnc + " detected on air!"));
+            triggeredReasons.add("TEST MCC " + serving.mcc + " (+65)");
+        } else if (!isTrusted && !currentInSafeZone && !isLearning && !mccMnc.isEmpty() && !knownCarrier && !roaming) {
+            if (!sameCountry && !simMcc.isEmpty()) {
+                score += 45;
+                rules.add(new RuleHit("op_mismatch", "MCC/MNC Operator Check", 45, 45, true,
+                        "Foreign MCC " + serving.mcc + "-" + serving.mnc + " (SIM " + simOperator + ", not roaming)"));
+                triggeredReasons.add("FOREIGN MCC (+45)");
+            } else {
+                // Same-country unrecognized MNC (possible MVNO/partner) -> low info note only (+15)
+                score += 15;
+                rules.add(new RuleHit("op_mismatch", "MCC/MNC Operator Check", 45, 15, true,
+                        "Unfamiliar PLMN " + mccMnc + " (SIM " + simOperator + ") — tap Trust Area if your MVNO"));
+                triggeredReasons.add("NEW PLMN " + mccMnc + " (+15)");
+            }
+        } else {
+            String note = knownCarrier ? "Verified carrier/MVNO PLMN (" + mccMnc + ")"
+                    : (roaming ? "Roaming (" + mccMnc + ")" : "Match " + (mccMnc.isEmpty() ? "--" : mccMnc));
+            rules.add(new RuleHit("op_mismatch", "MCC/MNC Operator Check", 45, 0, false, note));
+        }
+
+        // Remaining heuristic rules are suppressed for Trusted towers, Safe Zones, or during 2m Auto-Learn
+        if (isTrusted || currentInSafeZone || isLearning) {
+            String modeDesc = isLearning
+                    ? "Auto-learning nearby towers & bands (" + ((learningUntilMs - now + 999L) / 1000L) + "s left)"
+                    : (isTrusted ? "Trusted tower — routine heuristics suppressed"
+                    : "Inside " + currentSafeZoneLabel + " — only 2G GSM & Test MCC alerts active");
+            rules.add(new RuleHit("area_guard", isLearning ? "Auto-Learn Calibration" : "Trusted / Safe Zone",
+                    0, 0, false, modeDesc));
+        } else {
+            // 3. Legacy 3G Downgrade (+30, never CRITICAL alone)
             boolean is3g = "WCDMA".equals(serving.ratShort);
             if (is3g) {
-                int pts = (recent4g5g || usMcc) ? 35 : 20;
+                int pts = (recent4g5g || usMcc) ? 30 : 15;
                 score += pts;
-                String d = usMcc
-                        ? "3G WCDMA active on US MCC (3G sunset — verify tower)"
-                        : "Dropped from 4G/5G to 3G WCDMA";
-                rules.add(new RuleHit("downgrade_3g", "Legacy 3G Downgrade", 35, pts, true, d));
-                triggeredReasons.add("3G DOWNGRADE (+" + pts + ")");
+                rules.add(new RuleHit("downgrade_3g", "Legacy 3G Downgrade", 30, pts, true,
+                        usMcc ? "3G WCDMA on US MCC (3G sunset — verify tower)" : "Dropped to 3G WCDMA"));
+                triggeredReasons.add("3G WCDMA (+" + pts + ")");
             } else {
-                rules.add(new RuleHit("downgrade_3g", "Legacy 3G Downgrade", 35, 0, false, "OK"));
+                rules.add(new RuleHit("downgrade_3g", "Legacy 3G Downgrade", 30, 0, false, "OK"));
             }
 
-            // 3. Zero-Neighbor Strong Tower (+35)
-            boolean strongPower = ("GSM".equals(serving.ratShort) || "WCDMA".equals(serving.ratShort))
-                    ? (serving.dbm > -68 && serving.dbm < 0)
-                    : (serving.dbm > -78 && serving.dbm < 0);
+            // 4. Zero-Neighbor Strong Tower (Calibrated for RRC-Idle!)
+            // Normal 4G/5G modems routinely report 0 neighbors while RRC-idle; only score on 2G/3G or
+            // extreme close-range unseen 4G/5G (> -62 dBm) when area normally reports >= 4 neighbors.
             boolean zeroNb = neighbors.isEmpty();
-            boolean areaNormallyHasNeighbors = recentMaxNeighbors >= 2 || priorMaxNeighbors >= 2;
-            if (strongPower && zeroNb && (!knownInBaseline || areaNormallyHasNeighbors)) {
-                int pts = (priorSeenCount >= 5) ? 10 : 35;
-                score += pts;
-                rules.add(new RuleHit("zero_neighbors", "Zero-Neighbor Strong Tower", 35, pts, true,
-                        "Strong " + serving.dbm + " dBm serving tower reports 0 neighbors"));
-                triggeredReasons.add("0-NEIGHBOR STRONG (+" + pts + ")");
+            boolean legacyZeroNb = (is2gServing || is3g) && zeroNb && serving.dbm > -68 && serving.dbm < 0;
+            boolean extreme4g5gZeroNb = !is2gServing && !is3g && zeroNb && !knownInBaseline
+                    && serving.dbm > -62 && serving.dbm < 0 && recentMaxNeighbors >= 4;
+            if (legacyZeroNb) {
+                score += 30;
+                rules.add(new RuleHit("zero_neighbors", "Zero-Neighbor Strong Tower", 30, 30, true,
+                        "Strong legacy " + serving.dbm + " dBm tower reporting 0 neighbors"));
+                triggeredReasons.add("0-NB LEGACY (+30)");
+            } else if (extreme4g5gZeroNb) {
+                score += 20;
+                rules.add(new RuleHit("zero_neighbors", "Zero-Neighbor Strong Tower", 30, 20, true,
+                        "Unseen extreme-power " + serving.dbm + " dBm cell with 0 neighbors"));
+                triggeredReasons.add("0-NB EXTREME (+20)");
             } else {
-                rules.add(new RuleHit("zero_neighbors", "Zero-Neighbor Strong Tower", 35, 0, false,
+                rules.add(new RuleHit("zero_neighbors", "Zero-Neighbor Strong Tower", 30, 0, false,
                         neighbors.size() + " neighbor(s) · " + serving.dbm + " dBm"));
             }
 
-            // 4. Stationary TAC/LAC Jump (+30)
-            boolean tacChanged = prevTac > 0 && serving.tacOrLac > 0
+            // 5. Same-RAT Stationary TAC/LAC Jump (+25) — ignores LTE<->NR cross-RAT TAC differences
+            boolean sameRatTacJump = prevTac > 0 && serving.tacOrLac > 0
                     && prevTac != serving.tacOrLac
+                    && prevRatShort.equals(serving.ratShort)
                     && !prevMccMnc.isEmpty() && prevMccMnc.equals(mccMnc)
+                    && !tacSeenRecently
                     && (now - prevTacChangeRefMs) < 90_000L;
-            if (tacChanged && stationary) {
-                score += 30;
-                rules.add(new RuleHit("tac_jump", "Stationary TAC/LAC Jump", 30, 30, true,
-                        String.format(Locale.US, "TAC/LAC %d -> %d while moved %.0fm",
+            if (sameRatTacJump && stationary) {
+                score += 25;
+                rules.add(new RuleHit("tac_jump", "Stationary TAC/LAC Jump", 25, 25, true,
+                        String.format(Locale.US, "Same-RAT TAC/LAC %d -> %d while moved %.0fm",
                                 prevTac, serving.tacOrLac, Math.max(0.0, movedMeters))));
-                triggeredReasons.add("TAC JUMP (+" + 30 + ")");
+                triggeredReasons.add("TAC JUMP (+25)");
             } else {
-                rules.add(new RuleHit("tac_jump", "Stationary TAC/LAC Jump", 30, 0, false,
+                rules.add(new RuleHit("tac_jump", "Stationary TAC/LAC Jump", 25, 0, false,
                         "TAC/LAC " + (serving.tacOrLac >= 0 ? serving.tacOrLac : "--")));
             }
 
-            // 5. Foreign / Test MCC-MNC Mismatch (+40 / +55)
-            boolean testMcc = "001".equals(serving.mcc) || "901".equals(serving.mcc) || "999".equals(serving.mcc);
-            boolean opMismatch = !simOperator.isEmpty() && !mccMnc.isEmpty()
-                    && !simOperator.equals(mccMnc) && !roaming;
-            if (testMcc) {
-                score += 55;
-                rules.add(new RuleHit("op_mismatch", "MCC/MNC Operator Check", 55, 55, true,
-                        "Test/lab MCC " + serving.mcc + "-" + serving.mnc + " detected on air!"));
-                triggeredReasons.add("TEST MCC " + serving.mcc + " (+55)");
-            } else if (opMismatch) {
-                score += 40;
-                rules.add(new RuleHit("op_mismatch", "MCC/MNC Operator Check", 40, 40, true,
-                        "Serving " + mccMnc + " != SIM " + simOperator + " (not roaming)"));
-                triggeredReasons.add("MCC/MNC MISMATCH (+40)");
-            } else {
-                rules.add(new RuleHit("op_mismatch", "MCC/MNC Operator Check", 40, 0, false,
-                        "Match " + (mccMnc.isEmpty() ? "--" : mccMnc) + (roaming ? " (roaming)" : "")));
-            }
-
-            // 6. Unseen High-Power / Close-Range Tower (+25 / +20)
-            boolean veryStrong = serving.dbm > -72 && serving.dbm < 0;
+            // 6. Unseen Extreme-Power Stationary Tower (+20) — removed false RRC-idle TA=0 trigger
+            boolean extremeClose = serving.dbm > -60 && serving.dbm < 0;
             boolean unseenEverywhere = !knownInBaseline && !inOpenCellDb;
-            boolean taZeroClose = "LTE".equals(serving.ratShort)
-                    && serving.timingAdvance >= 0 && serving.timingAdvance == 0
-                    && zeroNb && unseenEverywhere;
-            if (taZeroClose) {
-                score += 45;
-                rules.add(new RuleHit("unseen_strong", "Unseen Close-Range Tower", 45, 45, true,
-                        "Unseen LTE tower at TA=0 (<78m) with 0 neighbors (" + serving.dbm + " dBm)"));
-                triggeredReasons.add("TA=0 UNSEEN (+45)");
-            } else if (unseenEverywhere && veryStrong && stationary && baseline.size() >= 3) {
-                int pts = hasOpenCellDb ? 30 : 25;
+            if (unseenEverywhere && extremeClose && stationary && baseline.size() >= 6) {
+                int pts = hasOpenCellDb ? 25 : 20;
                 score += pts;
-                rules.add(new RuleHit("unseen_strong", "Unseen Close-Range Tower", 30, pts, true,
-                        "Unseen tower appeared at " + serving.dbm + " dBm while stationary"
-                                + (hasOpenCellDb ? " (not in OpenCelliD DB)" : "")));
-                triggeredReasons.add("UNSEEN HIGH-PWR (+" + pts + ")");
+                rules.add(new RuleHit("unseen_strong", "Unseen Extreme-Power Tower", 25, pts, true,
+                        "Brand-new tower appeared at " + serving.dbm + " dBm while stationary"));
+                triggeredReasons.add("UNSEEN -60dBm (+20)");
             } else {
                 String d = knownInBaseline
                         ? ("Known baseline (" + priorSeenCount + "x)")
-                        : (inOpenCellDb ? "Verified in OpenCelliD DB" : "Learning new tower");
-                rules.add(new RuleHit("unseen_strong", "Unseen Close-Range Tower", 30, 0, false, d));
+                        : (inOpenCellDb ? "Verified in OpenCelliD DB" : "Baseline learning");
+                rules.add(new RuleHit("unseen_strong", "Unseen Extreme-Power Tower", 25, 0, false, d));
             }
 
-            // 7. Rapid Cell / PCI Flip-Flop (+25)
-            int swCount = recentSwitchTimes.size();
+            // 7. Novel Rapid Cell Flip-Flop (+20) — only counts unseen same-RAT towers
+            int swCount = recentNovelSwitchTimes.size();
             if (swCount >= 4 && stationary) {
-                score += 25;
-                rules.add(new RuleHit("flipflop", "Rapid Cell Flip-Flop", 25, 25, true,
-                        swCount + " tower switches in 20s while stationary"));
-                triggeredReasons.add("CELL FLIP-FLOP (+25)");
+                score += 20;
+                rules.add(new RuleHit("flipflop", "Rapid Novel Cell Flip-Flop", 20, 20, true,
+                        swCount + " new same-RAT towers in 30s while stationary"));
+                triggeredReasons.add("CELL FLIP-FLOP (+20)");
             } else {
-                rules.add(new RuleHit("flipflop", "Rapid Cell Flip-Flop", 25, 0, false,
-                        swCount + " switch(es) in 20s"));
+                rules.add(new RuleHit("flipflop", "Rapid Novel Cell Flip-Flop", 20, 0, false,
+                        swCount + " novel switch(es) in 30s"));
             }
         }
 
         score = Math.max(0, Math.min(100, score));
-        String level = score >= 65 ? "CRITICAL" : (score >= 30 ? "ELEVATED" : "CLEAR");
-        String reasonStr = triggeredReasons.isEmpty() ? "Normal cellular behavior" : joinStrings(triggeredReasons, " · ");
+        String level;
+        if (score >= 65) level = "CRITICAL";
+        else if (isLearning && !hardDangerTriggered) level = "LEARNING";
+        else if (score >= 30) level = "ELEVATED";
+        else level = "CLEAR";
+
+        String reasonStr = triggeredReasons.isEmpty()
+                ? (isLearning ? "Calibrating local towers & bands"
+                : (currentInSafeZone ? ("Inside " + currentSafeZoneLabel) : "Normal cellular behavior"))
+                : joinStrings(triggeredReasons, " · ");
 
         // Update baseline tower store
         synchronized (baseline) {
@@ -1107,6 +1317,7 @@ public final class CellSentinelEngine {
 
         // Update previous-sample state
         prevTowerKey = key;
+        prevRatShort = serving.ratShort;
         prevMccMnc = mccMnc;
         if (serving.tacOrLac > 0) {
             prevTac = serving.tacOrLac;
@@ -1123,12 +1334,15 @@ public final class CellSentinelEngine {
         currentRules = rules;
         currentScore = score;
         currentLevel = level;
-        currentSummary = isTrusted
-                ? ("Trusted · " + serving.rat + " · " + serving.dbm + " dBm")
-                : (level + " (" + score + "/100) · " + reasonStr);
+        currentSummary = isLearning && !hardDangerTriggered
+                ? String.format(Locale.US, "LEARNING (%ds) · %s · %s · %d dBm",
+                        Math.max(1, (int) ((learningUntilMs - now + 999L) / 1000L)),
+                        serving.rat, serving.mcc + "-" + serving.mnc, serving.dbm)
+                : (isTrusted ? ("Trusted · " + serving.rat + " · " + serving.dbm + " dBm")
+                : (level + " (" + score + "/100) · " + reasonStr));
 
         // Log anomaly history & WiGLE-compatible CSV
-        if (score >= 30) {
+        if (score >= 30 && (!isLearning || hardDangerTriggered)) {
             recordAnomaly(serving, neighbors.size(), score, level, reasonStr, fix, now);
         }
         maybeWriteCsvRow(serving, neighbors.size(), score, reasonStr, fix, now);
@@ -1140,11 +1354,15 @@ public final class CellSentinelEngine {
         }
 
         // Update foreground status notification
-        String fgSummary = String.format(Locale.US, "%s · %s · %d dBm · %d nb · %s (%d)",
-                serving.rat, serving.mcc + "-" + serving.mnc, serving.dbm, neighbors.size(), level, score);
+        String fgSummary = isLearning && !hardDangerTriggered
+                ? String.format(Locale.US, "Learning area (%ds) · %s · %d towers mapped",
+                        Math.max(1, (int) ((learningUntilMs - now + 999L) / 1000L)),
+                        serving.rat, baseline.size())
+                : String.format(Locale.US, "%s · %s · %d dBm · %d nb · %s (%d)",
+                        serving.rat, serving.mcc + "-" + serving.mnc, serving.dbm, neighbors.size(), level, score);
         WardriveForegroundService.updateCellGuard(appContext, true, fgSummary);
 
-        // Trigger critical alert banner + high-priority notification + optional Heltec OLED toast
+        // Trigger critical alert banner + deduplicated heads-up notification
         if (score >= 65) {
             triggerCriticalAlert(serving, neighbors.size(), score, reasonStr, now);
         }
@@ -1167,14 +1385,22 @@ public final class CellSentinelEngine {
             ui.post(alertTickRunnable);
         }
 
-        // High-priority Android heads-up notification (throttled to 12s to avoid spam while still repeating)
-        if (now - lastNotifAtMs >= 12_000L) {
+        // Deduplicated heads-up notification:
+        // Alert ONCE per distinct incident (5-minute cooldown for same tower/reason, 30s anti-storm floor)
+        String incidentKey = s.towerKey() + "|" + reason;
+        boolean sameIncident = incidentKey.equals(lastNotifIncidentKey);
+        long elapsedNotif = now - lastNotifAtMs;
+        boolean shouldPostNotif = (!sameIncident && elapsedNotif >= MIN_ANY_NOTIF_GAP_MS)
+                || (sameIncident && elapsedNotif >= SAME_INCIDENT_NOTIF_COOLDOWN_MS)
+                || lastNotifAtMs == 0L;
+        if (shouldPostNotif) {
             lastNotifAtMs = now;
+            lastNotifIncidentKey = incidentKey;
             WardriveForegroundService.postCellAlert(appContext, alertHeadline, alertDetail, muted);
         }
 
-        // Optional read-only BLE toast relay to physical Heltec OLED (zero firmware changes required)
-        if (relayToOled && (now - lastOledRelayMs >= 8_000L)) {
+        // Optional read-only BLE toast relay to physical Heltec OLED
+        if (relayToOled && (now - lastOledRelayMs >= 15_000L)) {
             lastOledRelayMs = now;
             try {
                 FieldhubBleManager ble = FieldhubBleManager.get(appContext);
@@ -1197,10 +1423,9 @@ public final class CellSentinelEngine {
     private void recordAnomaly(CellSample s, int nbCount, int score, String level,
                                String reason, LocationFix fix, long now) {
         synchronized (anomalyHistory) {
-            // Avoid duplicate identical entries within 10s
             if (!anomalyHistory.isEmpty()) {
                 AnomalyEvent top = anomalyHistory.get(0);
-                if (top.towerKey.equals(s.towerKey()) && top.score == score && (now - top.timestampMs) < 10_000L) {
+                if (top.towerKey.equals(s.towerKey()) && top.score == score && (now - top.timestampMs) < 60_000L) {
                     return;
                 }
             }
@@ -1223,6 +1448,101 @@ public final class CellSentinelEngine {
         }
     }
 
+    // ---------- Carrier PLMN & Safe Zone Helpers ----------
+
+    private boolean isKnownLegitimatePlmn(String plmn) {
+        if (plmn == null || plmn.isEmpty()) return true;
+        if (plmnEquals(plmn, simOperator) || plmnEquals(plmn, netOperator)) return true;
+        synchronized (trustedPlmns) {
+            for (String tp : trustedPlmns) {
+                if (plmnEquals(plmn, tp)) return true;
+            }
+        }
+        // Check legitimate US sibling-PLMN groups against SIM operator or registered netOperator
+        String ref1 = simOperator;
+        String ref2 = netOperator;
+        if (inSameCarrierGroup(plmn, ref1) || inSameCarrierGroup(plmn, ref2)) return true;
+        // If registered netOperator is in the same US country MCC (MVNO host carrier), accept it
+        if (!netOperator.isEmpty() && isUsMcc(extractMcc(plmn)) && isUsMcc(extractMcc(netOperator))
+                && plmnEquals(plmn, netOperator)) {
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean inSameCarrierGroup(String a, String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
+        String na = canonicalPlmn(a);
+        String nb = canonicalPlmn(b);
+        return (GROUP_TMO.contains(na) && GROUP_TMO.contains(nb))
+                || (GROUP_ATT.contains(na) && GROUP_ATT.contains(nb))
+                || (GROUP_VZW.contains(na) && GROUP_VZW.contains(nb));
+    }
+
+    private static boolean plmnEquals(String a, String b) {
+        if (a == null || b == null || a.isEmpty() || b.isEmpty()) return false;
+        if (a.equals(b)) return true;
+        return canonicalPlmn(a).equals(canonicalPlmn(b));
+    }
+
+    private static String canonicalPlmn(String raw) {
+        String s = raw.replaceAll("[^0-9]", "");
+        if (s.length() == 5 && isUsMcc(s.substring(0, 3))) {
+            // Pad 2-digit US MNC like 31012 -> 310012
+            return s.substring(0, 3) + "0" + s.substring(3);
+        }
+        return s;
+    }
+
+    private static String extractMcc(String plmn) {
+        if (plmn == null) return "";
+        String s = plmn.replaceAll("[^0-9]", "");
+        return s.length() >= 3 ? s.substring(0, 3) : "";
+    }
+
+    private static boolean isUsMcc(String mcc) {
+        return "310".equals(mcc) || "311".equals(mcc) || "312".equals(mcc)
+                || "313".equals(mcc) || "314".equals(mcc) || "315".equals(mcc) || "316".equals(mcc);
+    }
+
+    private static boolean isTestMcc(String mcc) {
+        return "001".equals(mcc) || "901".equals(mcc) || "999".equals(mcc) || "000".equals(mcc);
+    }
+
+    private static int ratSortPriority(String ratShort) {
+        if ("LTE".equals(ratShort)) return 0;
+        if ("NR".equals(ratShort)) return 1;
+        if ("WCDMA".equals(ratShort)) return 2;
+        if ("GSM".equals(ratShort)) return 3;
+        return 4;
+    }
+
+    @Nullable
+    private SafeZone findSafeZone(LocationFix fix) {
+        if (!fix.valid) return null;
+        synchronized (safeZones) {
+            for (SafeZone z : safeZones) {
+                if (haversineMeters(z.lat, z.lon, fix.lat, fix.lon) <= z.radiusMeters) {
+                    return z;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void markTrustedLocked(CellSample s) {
+        String key = s.towerKey();
+        BaselineTower bt = baseline.get(key);
+        if (bt == null) {
+            bt = createBaselineFromSample(s);
+            baseline.put(key, bt);
+            trimBaselineLocked();
+        }
+        bt.trusted = true;
+        bt.lastScore = 0;
+        bt.lastReason = "Trusted by user";
+    }
+
     // ---------- CSV Session Logging ----------
 
     private void openSessionCsv() {
@@ -1233,7 +1553,7 @@ public final class CellSentinelEngine {
             activeCsvFile = new File(dir, name);
             activeCsvWriter = new BufferedWriter(new OutputStreamWriter(
                     new FileOutputStream(activeCsvFile), StandardCharsets.UTF_8));
-            activeCsvWriter.write("WigleWifi-1.4,appRelease=FIELDHUB-3.1.2,model=Android-CellGuard,"
+            activeCsvWriter.write("WigleWifi-1.4,appRelease=FIELDHUB-3.1.3,model=Android-CellGuard,"
                     + "release=Android,device=FIELDHUB,display=CellGuard,board=NonRoot,brand=FIELDHUB\n");
             activeCsvWriter.write("MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,"
                     + "CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\n");
@@ -1250,7 +1570,7 @@ public final class CellSentinelEngine {
     private void maybeWriteCsvRow(CellSample s, int nbCount, int score, String reason, LocationFix fix, long now) {
         if (activeCsvWriter == null) return;
         String key = s.towerKey() + ":" + (score >= 30 ? "A" : "N");
-        if (key.equals(lastLoggedKey) && (now - lastLoggedMs) < 15_000L && score < 65) return;
+        if (key.equals(lastLoggedKey) && (now - lastLoggedMs) < 30_000L && score < 65) return;
         lastLoggedKey = key;
         lastLoggedMs = now;
         try {
@@ -1301,7 +1621,7 @@ public final class CellSentinelEngine {
         activeCsvFile = null;
     }
 
-    // ---------- Persistence (Baseline & OpenCelliD Index) ----------
+    // ---------- Persistence (Baseline, Trusted PLMNs, Safe Zones & OpenCelliD Index) ----------
 
     private void loadPersistedDatabases() {
         File dbFile = new File(appContext.getFilesDir(), DB_FILE_NAME);
@@ -1338,6 +1658,32 @@ public final class CellSentinelEngine {
                                 bt.lastScore = o.optInt("sc", 0);
                                 bt.lastReason = o.optString("rs", "");
                                 baseline.put(bt.key, bt);
+                            }
+                        }
+                    }
+                    JSONArray plmnArr = root.optJSONArray("plmns");
+                    if (plmnArr != null) {
+                        synchronized (trustedPlmns) {
+                            for (int i = 0; i < plmnArr.length(); i++) {
+                                String p = plmnArr.optString(i, "");
+                                if (!p.isEmpty()) trustedPlmns.add(p);
+                            }
+                        }
+                    }
+                    JSONArray zoneArr = root.optJSONArray("zones");
+                    if (zoneArr != null) {
+                        synchronized (safeZones) {
+                            safeZones.clear();
+                            for (int i = 0; i < zoneArr.length(); i++) {
+                                JSONObject zo = zoneArr.optJSONObject(i);
+                                if (zo == null) continue;
+                                SafeZone z = new SafeZone();
+                                z.label = zo.optString("lbl", "Safe Zone");
+                                z.lat = zo.optDouble("lat", 0.0);
+                                z.lon = zo.optDouble("lon", 0.0);
+                                z.radiusMeters = (float) zo.optDouble("rad", 500.0);
+                                z.createdMs = zo.optLong("ts", 0L);
+                                safeZones.add(z);
                             }
                         }
                     }
@@ -1390,9 +1736,27 @@ public final class CellSentinelEngine {
                     arr.put(o);
                 }
             }
+            JSONArray plmnArr = new JSONArray();
+            synchronized (trustedPlmns) {
+                for (String p : trustedPlmns) plmnArr.put(p);
+            }
+            JSONArray zoneArr = new JSONArray();
+            synchronized (safeZones) {
+                for (SafeZone z : safeZones) {
+                    JSONObject zo = new JSONObject();
+                    zo.put("lbl", z.label);
+                    zo.put("lat", z.lat);
+                    zo.put("lon", z.lon);
+                    zo.put("rad", z.radiusMeters);
+                    zo.put("ts", z.createdMs);
+                    zoneArr.put(zo);
+                }
+            }
             JSONObject root = new JSONObject();
-            root.put("version", 1);
+            root.put("version", 2);
             root.put("towers", arr);
+            root.put("plmns", plmnArr);
+            root.put("zones", zoneArr);
             File dbFile = new File(appContext.getFilesDir(), DB_FILE_NAME);
             try (FileOutputStream fos = new FileOutputStream(dbFile)) {
                 fos.write(root.toString().getBytes(StandardCharsets.UTF_8));
@@ -1419,7 +1783,6 @@ public final class CellSentinelEngine {
 
     private void trimBaselineLocked() {
         if (baseline.size() <= MAX_BASELINE_TOWERS) return;
-        // Evict oldest non-trusted entries first
         List<String> toRemove = new ArrayList<>();
         for (Map.Entry<String, BaselineTower> e : baseline.entrySet()) {
             if (!e.getValue().trusted) {
@@ -1545,7 +1908,6 @@ public final class CellSentinelEngine {
         if (telephonyManager == null) return "No modem";
         try {
             Method m = TelephonyManager.class.getMethod("getAllowedNetworkTypesForReason", int.class);
-            // ALLOWED_NETWORK_TYPES_REASON_ENABLE_2G == 3 in AOSP
             Object res = m.invoke(telephonyManager, 3);
             if (res instanceof Long) {
                 long bitmask = (Long) res;
@@ -1638,7 +2000,7 @@ public final class CellSentinelEngine {
         return s != null ? s.trim() : "";
     }
 
-    private static String normalizeMnc(String mnc) {
+    private static String normalizeMncForKey(String mnc) {
         if (mnc == null) return "";
         String t = mnc.trim();
         if (t.length() == 1) return "0" + t;
