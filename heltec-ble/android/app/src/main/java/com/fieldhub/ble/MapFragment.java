@@ -77,7 +77,7 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
     private ActivityResultLauncher<String[]> csvPicker;
     private ActivityResultLauncher<String[]> mergeExternalCsvPicker;
 
-    private static final String[] CATEGORIES = {"All", "Flock", "IoT", "UAS", "Camera", "Router", "Other"};
+    private static final String[] CATEGORIES = {"All", "Flock", "CellAlert", "Cell", "IoT", "UAS", "Camera", "Router", "Other"};
     private static final String[][] LAYERS = {
             {"cyan", "OLED Cyan"},
             {"osm", "Street OSM"},
@@ -109,7 +109,7 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
         root.setBackgroundColor(ContextCompat.getColor(ctx, R.color.fh_bg));
         root.setPadding(dp(8), dp(6), dp(8), dp(6));
 
-        // 1. Top Action Bar: Multi-Session Regional Atlas + CSV + KML / GPX / Merged CSV Export
+        // 1. Top Action Bar: Multi-Session Regional Atlas + Live Cells + CSV + KML / GPX / Merged CSV Export
         HorizontalScrollView btnScroll = new HorizontalScrollView(ctx);
         btnScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout topBtns = new LinearLayout(ctx);
@@ -119,6 +119,8 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
         btnMerge.setOnClickListener(v -> showMergeAtlasDialog());
         MaterialButton btnAtlases = smallBtn(ctx, "Atlases", R.color.fh_surface_alt);
         btnAtlases.setOnClickListener(v -> showAtlasPickerDialog());
+        MaterialButton btnCells = smallBtn(ctx, "Load Cells", R.color.fh_primary_dark);
+        btnCells.setOnClickListener(v -> loadCellPoints(CellSentinelEngine.get(ctx).getObservedMapPoints()));
         MaterialButton btnLocal = smallBtn(ctx, "Load CSV", R.color.fh_surface_alt);
         btnLocal.setOnClickListener(v -> showLocalCsvPicker());
         MaterialButton btnDrop = smallBtn(ctx, "Drop CSV", R.color.fh_primary_dark);
@@ -132,6 +134,7 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
 
         topBtns.addView(btnMerge);
         topBtns.addView(btnAtlases);
+        topBtns.addView(btnCells);
         topBtns.addView(btnLocal);
         topBtns.addView(btnDrop);
         topBtns.addView(btnKml);
@@ -260,6 +263,26 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
         } catch (Exception e) {
             Toast.makeText(requireContext(), "CSV parse error: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** Plot GPS-tagged cellular towers & anomalies collected by Non-Root Cell Guard. */
+    public void loadCellPoints(List<ExportHelper.MapPoint> pts) {
+        if (getContext() == null) return;
+        if (pts == null || pts.isEmpty()) {
+            Toast.makeText(requireContext(),
+                    "No GPS-tagged cell towers yet — enable Cell Guard + Location/Wardrive first",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        loadedPoints.clear();
+        loadedPoints.addAll(pts);
+        loadedName = "Cell Guard Towers";
+        loadedSessionCount = 1;
+        loadedIsAtlas = false;
+        activeCategory = "All";
+        rebuildFilterChips();
+        pushPointsToMap();
+        Toast.makeText(requireContext(), "Plotted " + pts.size() + " cell tower(s) & anomalies", Toast.LENGTH_SHORT).show();
     }
 
     private void loadAtlas(AtlasManager.AtlasData atlas) {
@@ -601,12 +624,15 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
             }
             boolean sel = cat.equals(activeCategory);
             int col = sel ? R.color.fh_primary : R.color.fh_surface_alt;
-            if ("Flock".equals(cat) && (sel || cnt > 0)) col = R.color.fh_red;
+            if (("Flock".equals(cat) || "CellAlert".equals(cat)) && (sel || cnt > 0)) col = R.color.fh_red;
+            else if (sel && "Cell".equals(cat)) col = R.color.fh_primary;
             else if (sel && "IoT".equals(cat)) col = R.color.fh_green;
             else if (sel && "UAS".equals(cat)) col = R.color.fh_amber;
             else if (sel && "Camera".equals(cat)) col = R.color.fh_red;
 
-            String label = ("Flock".equals(cat) ? "FLOCK " : (cat + " ")) + "(" + cnt + ")";
+            String prefix = "Flock".equals(cat) ? "FLOCK "
+                    : ("CellAlert".equals(cat) ? "CELL ALERT " : (cat + " "));
+            String label = prefix + "(" + cnt + ")";
             MaterialButton b = smallBtn(ctx, label, col);
             b.setOnClickListener(v -> {
                 activeCategory = cat;
@@ -668,10 +694,10 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
                 + "</style></head><body class='cyan-tiles'>"
                 + "<div id='map'></div><canvas id='radar'></canvas>"
                 + "<div id='badge'>OLED Cyan Map...</div>"
-                + "<div id='hud'>Tap any pin to inspect SSID, MAC, IEEE Vendor, RSSI & sightings</div>"
+                + "<div id='hud'>Tap any pin to inspect SSID, MAC, IEEE Vendor, Cell Tower, RSSI & sightings</div>"
                 + "<script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js' async onload='initLeaflet()' onerror='initOffline()'></script>"
                 + "<script>"
-                + "const COLORS={Flock:'#FF2A3C',IoT:'#00F5D4',UAS:'#FFB000',Camera:'#FF5E7E',Router:'#00E5FF',Other:'#3C9AB0'};"
+                + "const COLORS={Flock:'#FF2A3C',CellAlert:'#FF2A3C',Cell:'#18FFFF',IoT:'#00F5D4',UAS:'#FFB000',Camera:'#FF5E7E',Router:'#00E5FF',Other:'#3C9AB0'};"
                 + "let pts=[],gps=null,mode='boot',lmap=null,canvasRenderer=null,layer=null,tileLayer=null,gpsDot=null,wantedLayer='cyan';"
                 + "function tileUrl(id){"
                 + "  if(id==='osm')return 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';"
@@ -718,13 +744,13 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
                 + "  if(mode==='leaflet'&&lmap&&layer){"
                 + "    layer.clearLayers();const bounds=[];"
                 + "    pts.forEach(p=>{"
-                + "      const isFlock=(p.cat==='Flock');"
+                + "      const isAlert=(p.cat==='Flock'||p.cat==='CellAlert');"
                 + "      const col=COLORS[p.cat]||COLORS.Other;"
-                + "      const m=L.circleMarker([p.lat,p.lon],{renderer:canvasRenderer,radius:isFlock?7:5,color:isFlock?'#FFFFFF':'#000507',weight:isFlock?2:1.2,fillColor:col,fillOpacity:0.92});"
+                + "      const m=L.circleMarker([p.lat,p.lon],{renderer:canvasRenderer,radius:isAlert?7.5:(p.cat==='Cell'?6.2:5),color:isAlert?'#FFFFFF':(p.cat==='Cell'?'#FFFFFF':'#000507'),weight:isAlert?2:1.2,fillColor:col,fillOpacity:0.92});"
                 + "      const vnd=p.vendor?(' · '+p.vendor):'';"
                 + "      const sn=p.seen>1?(' · '+p.seen+'x'):'';"
-                + "      m.bindPopup('<b>'+(p.ssid||'(hidden)')+'</b><br>'+p.mac+vnd+'<br>'+p.cat+' · Ch '+p.ch+' · '+p.rssi+' dBm'+sn+'<br>'+p.lat.toFixed(6)+', '+p.lon.toFixed(6));"
-                + "      m.on('click',()=>{document.getElementById('hud').textContent=(p.ssid||p.mac)+' | '+p.mac+vnd+' | Ch '+p.ch+' | '+p.rssi+' dBm'+sn+' ['+p.cat+']';});"
+                + "      m.bindPopup('<b>'+(p.ssid||'(hidden)')+'</b><br>'+p.mac+vnd+'<br>'+p.cat+' · '+p.rssi+' dBm'+sn+'<br>'+p.auth+'<br>'+p.lat.toFixed(6)+', '+p.lon.toFixed(6));"
+                + "      m.on('click',()=>{document.getElementById('hud').textContent=(p.ssid||p.mac)+' | '+p.mac+vnd+' | '+p.rssi+' dBm'+sn+' ['+p.cat+']';});"
                 + "      m.addTo(layer);bounds.push([p.lat,p.lon]);"
                 + "    });"
                 + "    if(gps){if(gpsDot)layer.removeLayer(gpsDot);gpsDot=L.circleMarker([gps.lat,gps.lon],{renderer:canvasRenderer,radius:7,color:'#FFFFFF',weight:2,fillColor:'#18FFFF',fillOpacity:1}).addTo(layer);bounds.push([gps.lat,gps.lon]);}"
@@ -740,14 +766,15 @@ public class MapFragment extends Fragment implements FieldhubBleManager.Listener
                 + "  for(let y=0;y<h;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}"
                 + "  screenPts=[];"
                 + "  const all=pts.slice();if(gps)all.push({lat:gps.lat,lon:gps.lon,_gps:true});"
-                + "  if(!all.length){ctx.fillStyle='#3C9AB0';ctx.font='13px monospace';ctx.fillText('OLED Offline Radar ready — load CSV or + Merge Atlas',18,h/2);return;}"
+                + "  if(!all.length){ctx.fillStyle='#3C9AB0';ctx.font='13px monospace';ctx.fillText('OLED Offline Radar ready — load CSV, Cells, or + Merge Atlas',18,h/2);return;}"
                 + "  let minLat=90,maxLat=-90,minLon=180,maxLon=-180;"
                 + "  all.forEach(p=>{if(p.lat<minLat)minLat=p.lat;if(p.lat>maxLat)maxLat=p.lat;if(p.lon<minLon)minLon=p.lon;if(p.lon>maxLon)maxLon=p.lon;});"
                 + "  const dLat=Math.max(0.0005,maxLat-minLat),dLon=Math.max(0.0005,maxLon-minLon);const pad=34;"
                 + "  pts.forEach(p=>{"
                 + "    const x=pad+((p.lon-minLon)/dLon)*(w-pad*2),y=h-pad-((p.lat-minLat)/dLat)*(h-pad*2);"
-                + "    ctx.beginPath();ctx.arc(x,y,p.cat==='Flock'?6.5:4.8,0,Math.PI*2);ctx.fillStyle=COLORS[p.cat]||COLORS.Other;ctx.fill();"
-                + "    ctx.strokeStyle=p.cat==='Flock'?'#FFF':'#000507';ctx.lineWidth=1.4;ctx.stroke();"
+                + "    const isAlert=(p.cat==='Flock'||p.cat==='CellAlert');"
+                + "    ctx.beginPath();ctx.arc(x,y,isAlert?6.8:(p.cat==='Cell'?5.8:4.8),0,Math.PI*2);ctx.fillStyle=COLORS[p.cat]||COLORS.Other;ctx.fill();"
+                + "    ctx.strokeStyle=(isAlert||p.cat==='Cell')?'#FFF':'#000507';ctx.lineWidth=1.4;ctx.stroke();"
                 + "    screenPts.push({x,y,p});"
                 + "  });"
                 + "  if(gps){const gx=pad+((gps.lon-minLon)/dLon)*(w-pad*2),gy=h-pad-((gps.lat-minLat)/dLat)*(h-pad*2);"

@@ -1247,6 +1247,7 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
 
     private void showToolsMenu() {
         String[] items = {
+                "Cell Guard (Non-Root IMSI-Catcher Monitor)",
                 "PCAP Packet Viewer & Hex Inspector",
                 "Live CANBus Monitor & OBD-II",
                 "Foxhunt (Signal Strength)",
@@ -1260,14 +1261,18 @@ public class ConsoleFragment extends Fragment implements FieldhubBleManager.List
                 .setTitle("FIELDHUB Power Tools")
                 .setItems(items, (d, which) -> {
                     switch (which) {
-                        case 0: showPcapPickerDialog(); break;
-                        case 1: CanBusMonitorDialog.show(requireContext(), ble, latestCan); break;
-                        case 2: showFoxhuntDialog(); break;
-                        case 3: showCsiMotionDialog(); break;
-                        case 4: showRemoteIdDialog(); break;
-                        case 5: showReconDialog(); break;
-                        case 6: showListsChannelDialog(); break;
-                        case 7: showLanDiscoveryDialog(); break;
+                        case 0:
+                            CellSentinelDialog.show(requireContext(),
+                                    (getActivity() instanceof MainActivity) ? (MainActivity) getActivity() : null);
+                            break;
+                        case 1: showPcapPickerDialog(); break;
+                        case 2: CanBusMonitorDialog.show(requireContext(), ble, latestCan); break;
+                        case 3: showFoxhuntDialog(); break;
+                        case 4: showCsiMotionDialog(); break;
+                        case 5: showRemoteIdDialog(); break;
+                        case 6: showReconDialog(); break;
+                        case 7: showListsChannelDialog(); break;
+                        case 8: showLanDiscoveryDialog(); break;
                     }
                 })
                 .show();

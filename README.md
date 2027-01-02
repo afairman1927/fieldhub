@@ -2,11 +2,11 @@
   <img src="assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (`FHM v3.1.1`)
+# FIELDHUB Marauder (`FHM v3.1.2`)
 
-A **single-board, headless ESP32 Marauder field operations, RF diagnostics, global Flock/ALPR/LPRD proximity alarm, CANBus listener, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), protected by a **random 4-digit OLED Pairing PIN on every boot** and paired **continuously over BLE** (using **ESP32-S3 Concurrent NimBLE Peripheral + Observer** so Bluetooth scans stream live with **zero BLE disconnects** and **zero SoftAP switches**) to its **OLED turquoise-cyan Matrix `ProFont` Android companion app** featuring a **Flipper-Zero-style interactive Heltec V4.3 R2 board widget** with **full bidirectional OLED <-> Android synchronization**.
+A **single-board, headless ESP32 Marauder field operations, RF diagnostics, global Flock/ALPR/LPRD proximity alarm, Non-Root Android Cell Guard (IMSI-catcher anomaly monitor), CANBus listener, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), protected by a **random 4-digit OLED Pairing PIN on every boot** and paired **continuously over BLE** (using **ESP32-S3 Concurrent NimBLE Peripheral + Observer** so Bluetooth scans stream live with **zero BLE disconnects** and **zero SoftAP switches**) to its **OLED turquoise-cyan Matrix `ProFont` Android companion app** featuring a **Flipper-Zero-style interactive Heltec V4.3 R2 board widget** with **full bidirectional OLED <-> Android synchronization**.
 
-No second board, no inter-board UART wiring, and no external GPS module required. Power on the Heltec, open the app on your Android phone, enter the 4-digit PIN displayed on the Heltec OLED, and you are securely linked.
+No second board, no inter-board UART wiring, and no external GPS module required. Power on the Heltec, open the app on your Android phone, enter the 4-digit PIN displayed on the Heltec OLED, and you are securely linked — or run **Cell Guard** standalone in the background directly on your Android phone with zero extra hardware.
 
 > **Authorized Use Only:** Use RF monitoring, network discovery, CANBus listening, and lab assessment tools strictly on networks, vehicles, spectrum, and devices you own or have explicit permission to assess.
 >
@@ -16,7 +16,16 @@ No second board, no inter-board UART wiring, and no external GPS module required
 
 ---
 
-## What's New in `v3.1.1`
+## What's New in `v3.1.2`
+
+- **Non-Root Android Cell Guard (`CellSentinelEngine.java` + `CellSentinelDialog.java` — Zero Extra Hardware)**:
+  - Passive, receive-only cellular tower & anomaly heuristic monitor baked straight into the Android companion APK using official Android 12–15 `TelephonyManager` APIs (`5G NR`, `5G NSA`, `4G LTE`, `3G WCDMA`, `2G GSM`).
+  - **7-Rule Heuristic Threat Scoring (`0–100` -> `CLEAR` / `ELEVATED` / `CRITICAL`)**: detects forced 2G downgrades, legacy 3G downgrades, zero-neighbor strong towers, stationary `TAC`/`LAC` jumps (`< 250 m`), foreign/test `MCC`/`MNC` mismatches, unseen high-power or LTE `TA=0` close-range cells, and rapid stationary cell flip-flops.
+  - **Persistent Background Foreground Service & High-Priority Android Notifications**: runs reliably with the app minimized or screen locked via `WardriveForegroundService` (with silent ongoing status notification + `IMPORTANCE_HIGH` heads-up alerts with **Inspect**, **Mute**, and **Stop** actions, optional auto-start with Phone Wardrive, and optional `fh ui_toast` relay to the Heltec OLED when BLE is linked).
+  - **False-Positive Controls, Offline OpenCelliD & Map Atlas Integration**: persistent local tower baseline + 1-tap **Trust Tower** whitelist for known femtocells/DAS repeaters, optional offline **OpenCelliD / BeaconDB CSV** import, Android **2G Hardening** & **Unrestricted Battery** shortcuts, WiGLE-compatible `cell_sentinel_*.csv` logging (`Downloads/FIELDHUB`), and `Cell` / `CellAlert` pins on the **Map** tab (exportable to KML/GPX/CSV).
+  - *Scope note:* Because non-root Android restricts raw Layer-3 baseband ciphering/IMSI-request callbacks to `@SystemApi` OS internals, all Cell Guard alerts are heuristic and transparently display the exact triggered rules.
+
+## What's Included from `v3.1.1`
 
 - **OLED Turquoise-Cyan Matrix Theme + Authentic Heltec `ProFont` + Custom Logo**:
   - Redesigned the Android companion app in glowing SSD1306 **turquoise-cyan (`#00E5FF` / `#18FFFF`) on pure black (`#000000`)** using the exact Heltec OLED **`ProFont`** typeface (`res/font/profont.ttf`, matching `u8g2_font_profont22_tr`) and a custom OLED cyan FIELDHUB logo/launcher icon.

@@ -2,8 +2,10 @@ package com.fieldhub.ble;
 
 import android.Manifest;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
@@ -20,6 +22,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
@@ -32,22 +36,26 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 import com.google.android.material.button.MaterialButton;
 
 import java.io.File;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * FIELDHUB v3.1.1 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
+ * FIELDHUB v3.1.2 companion app for standalone Heltec WiFi LoRa 32 V4.3 R2.
  * Hosts OLED turquoise-cyan on black Matrix UI in authentic ProFont, Flipper-Zero-style
  * interactive Heltec V4.3 R2 board + live OLED widget, flashing FLOCK/LPRD proximity alarm
- * banner, 4-digit OLED Pairing PIN unlock, concurrent NimBLE scanning, Multi-Session Regional
- * Wardrive Atlas, built-in PCAP Packet Viewer, and Live CANBus Monitor.
+ * banner, Non-Root Android Cell Guard (IMSI-catcher heuristic monitor with background service
+ * & notifications), 4-digit OLED Pairing PIN unlock, concurrent NimBLE scanning, Multi-Session
+ * Regional Wardrive Atlas, built-in PCAP Packet Viewer, and Live CANBus Monitor.
  */
-public class MainActivity extends AppCompatActivity implements FieldhubBleManager.Listener {
+public class MainActivity extends AppCompatActivity
+        implements FieldhubBleManager.Listener, CellSentinelEngine.Listener {
 
     private static final int REQ_BLE_PERMS = 101;
     private static final int REQ_LOC_WARDRIVE = 102;
     private static final int REQ_LOC_GPS_ONLY = 103;
+    private static final int REQ_CELL_GUARD = 104;
 
     // Mirror of Heltec firmware top-level OLED categories for instant offline & online sync
     private static final String[] BOARD_CAT_IDS = {
@@ -62,6 +70,9 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private static final int[] BOARD_CAT_TABS = { 0, 0, 0, 0, 0, 0, 0, 2, 4 };
 
     private FieldhubBleManager ble;
+    private CellSentinelEngine cellEngine;
+    private ActivityResultLauncher<String[]> openCellIdPicker;
+
     private TextView tvConnBadge;
     private TextView tvSubStatus;
     private MaterialButton btnBoardMode;
@@ -75,6 +86,14 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     private TextView tvFlockDetail;
     private MaterialButton btnFlockMute;
     private FlockAlarmController flockAlarm;
+
+    // Persistent Flashing Non-Root Cell Guard (IMSI-Catcher Anomaly) Banner views
+    private View cellAlertBanner;
+    private TextView tvCellAlertTitle;
+    private TextView tvCellAlertDetail;
+    private MaterialButton btnCellInspect;
+    private MaterialButton btnCellTrust;
+    private MaterialButton btnCellMute;
 
     // Flipper-style interactive Heltec V4.3 R2 Board + Live OLED views
     private HeltecBoardView heltecBoardView;
@@ -103,6 +122,8 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        openCellIdPicker = registerForActivityResult(
+                new ActivityResultContracts.OpenDocument(), this::handleOpenCellIdPicked);
         setContentView(R.layout.activity_main);
 
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main_root), (v, insets) -> {
@@ -112,6 +133,7 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
         });
 
         ble = FieldhubBleManager.get(this);
+        cellEngine = CellSentinelEngine.get(this);
         tvConnBadge = findViewById(R.id.tv_conn_badge);
         tvSubStatus = findViewById(R.id.tv_sub_status);
         btnBoardMode = findViewById(R.id.btn_board_mode);
@@ -132,6 +154,23 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
             Toast.makeText(this,
                     nextMute ? "Muted LED + Radar SFX (OLED stays active)" : "Unmuted Flock Alarm",
                     Toast.LENGTH_SHORT).show();
+        });
+
+        cellAlertBanner = findViewById(R.id.cell_alert_banner);
+        tvCellAlertTitle = findViewById(R.id.tv_cell_alert_title);
+        tvCellAlertDetail = findViewById(R.id.tv_cell_alert_detail);
+        btnCellInspect = findViewById(R.id.btn_cell_inspect);
+        btnCellTrust = findViewById(R.id.btn_cell_trust);
+        btnCellMute = findViewById(R.id.btn_cell_mute);
+        btnCellInspect.setOnClickListener(v -> openCellSentinelDialog());
+        btnCellTrust.setOnClickListener(v -> {
+            cellEngine.trustCurrentTower();
+            Toast.makeText(this, "Trusted current serving tower", Toast.LENGTH_SHORT).show();
+        });
+        btnCellMute.setOnClickListener(v -> {
+            boolean next = !cellEngine.isMuted();
+            cellEngine.setMuted(next);
+            Toast.makeText(this, next ? "Cell Guard audio muted" : "Cell Guard audio unmuted", Toast.LENGTH_SHORT).show();
         });
 
         heltecBoardView = findViewById(R.id.heltec_board_view);
@@ -247,6 +286,24 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
             }
             return false;
         });
+
+        handleNotificationIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleNotificationIntent(intent);
+    }
+
+    private void handleNotificationIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(WardriveForegroundService.EXTRA_OPEN_CELL_GUARD, false)) {
+            intent.removeExtra(WardriveForegroundService.EXTRA_OPEN_CELL_GUARD);
+            if (tvSubStatus != null) {
+                tvSubStatus.post(this::openCellSentinelDialog);
+            }
+        }
     }
 
     private void switchFragment(Fragment target) {
@@ -267,6 +324,69 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
             switchFragment(mapFragment);
         }
         mapFragment.loadCsvFile(csvFile);
+    }
+
+    /** Switch to the Map tab and plot observed Non-Root Cell Guard towers & anomalies. */
+    public void openCellPointsOnMap() {
+        if (mapFragment == null) return;
+        if (bottomNav != null) {
+            bottomNav.setSelectedItemId(R.id.nav_map);
+        } else {
+            switchFragment(mapFragment);
+        }
+        mapFragment.loadCellPoints(cellEngine.getObservedMapPoints());
+    }
+
+    public void openCellSentinelDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        CellSentinelDialog.show(this, this);
+    }
+
+    public void launchOpenCellIdPicker() {
+        if (openCellIdPicker != null) {
+            openCellIdPicker.launch(new String[]{"text/csv", "text/comma-separated-values", "text/plain", "*/*"});
+        }
+    }
+
+    private void handleOpenCellIdPicked(Uri uri) {
+        if (uri == null) return;
+        Toast.makeText(this, "Importing OpenCelliD CSV in background...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) return;
+                int count = cellEngine.importOpenCellIdCsv(is);
+                runOnUiThread(() -> Toast.makeText(this,
+                        "Indexed " + count + " OpenCelliD towers locally", Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this,
+                        "OpenCelliD import error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        }, "fieldhub-opencellid").start();
+    }
+
+    public void requestPermissionsAndStartCellGuard() {
+        if (!cellEngine.isModemAvailable()) {
+            Toast.makeText(this, "No cellular modem detected on this device", Toast.LENGTH_LONG).show();
+            return;
+        }
+        boolean locOk = hasFineLocation();
+        boolean phoneOk = checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
+        boolean notifOk = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+        if (locOk && phoneOk && notifOk) {
+            cellEngine.start();
+            return;
+        }
+        List<String> req = new ArrayList<>();
+        if (!locOk) {
+            req.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            req.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        if (!phoneOk) req.add(Manifest.permission.READ_PHONE_STATE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifOk) {
+            req.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        requestPermissions(req.toArray(new String[0]), REQ_CELL_GUARD);
     }
 
     public void requestLocationAndStartWardrive() {
@@ -306,13 +426,38 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
     protected void onStart() {
         super.onStart();
         ble.addListener(this);
+        if (cellEngine != null) cellEngine.addListener(this);
         ensurePermsAndConnect(false);
     }
 
     @Override
     protected void onStop() {
         ble.removeListener(this);
+        if (cellEngine != null) cellEngine.removeListener(this);
         super.onStop();
+    }
+
+    @Override
+    public void onCellGuardUpdated(CellSentinelEngine.Snapshot snap) {
+        if (cellAlertBanner == null || tvCellAlertTitle == null || tvCellAlertDetail == null || btnCellMute == null) {
+            return;
+        }
+        if (!snap.alertActive) {
+            cellAlertBanner.setVisibility(View.GONE);
+            return;
+        }
+        cellAlertBanner.setVisibility(View.VISIBLE);
+        int bgColor = snap.flashInverted
+                ? ContextCompat.getColor(this, R.color.fh_red)
+                : ContextCompat.getColor(this, R.color.fh_terminal_bg);
+        int titleColor = snap.flashInverted
+                ? android.graphics.Color.WHITE
+                : ContextCompat.getColor(this, R.color.fh_amber);
+        cellAlertBanner.setBackgroundColor(bgColor);
+        tvCellAlertTitle.setTextColor(titleColor);
+        tvCellAlertTitle.setText((snap.muted ? "[MUTED] " : "") + snap.alertHeadline);
+        tvCellAlertDetail.setText(snap.alertDetail + " · " + snap.alertHoldRemSec + "s");
+        btnCellMute.setText(snap.muted ? "UNMUTE" : "MUTE");
     }
 
     private void ensurePermsAndConnect(boolean force) {
@@ -353,6 +498,12 @@ public class MainActivity extends AppCompatActivity implements FieldhubBleManage
                 ble.setManualPhoneGps(true);
             } else {
                 Toast.makeText(this, "Fine Location permission denied", Toast.LENGTH_SHORT).show();
+            }
+        } else if (requestCode == REQ_CELL_GUARD) {
+            if (cellEngine.hasRequiredPermissions()) {
+                cellEngine.start();
+            } else {
+                Toast.makeText(this, "Grant Fine Location + Phone permissions for Cell Guard", Toast.LENGTH_LONG).show();
             }
         }
     }

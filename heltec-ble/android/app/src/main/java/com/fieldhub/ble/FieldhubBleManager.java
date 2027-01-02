@@ -479,6 +479,16 @@ public final class FieldhubBleManager {
 
         notifyLoggingState();
         refreshLocalFiles();
+
+        // Optionally auto-start Non-Root Cell Guard alongside Phone Wardrive when permitted
+        try {
+            CellSentinelEngine cell = CellSentinelEngine.get(appContext);
+            if (cell.isAutoStartWithWardrive() && !cell.isRunning()
+                    && cell.isModemAvailable() && cell.hasRequiredPermissions()) {
+                cell.start();
+                appendConsole("[APP] Cell Guard auto-started with Phone Wardrive\n");
+            }
+        } catch (Exception ignored) {}
         return true;
     }
 

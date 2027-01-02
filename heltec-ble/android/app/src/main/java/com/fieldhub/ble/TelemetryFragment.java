@@ -34,18 +34,26 @@ import java.util.Locale;
  * - Heltec V4.3 R2 hardware telemetry (battery, heap, PSRAM, active scan, BT timer, uptime, optional onboard GNSS)
  * - Optional Wi-Fi STA join/off for Reticulum UDP bridging when Wi-Fi scanning is idle
  */
-public class TelemetryFragment extends Fragment implements FieldhubBleManager.Listener {
+public class TelemetryFragment extends Fragment
+        implements FieldhubBleManager.Listener, CellSentinelEngine.Listener {
 
     private FieldhubBleManager ble;
+    private CellSentinelEngine cellEngine;
 
     private Switch swPhoneGps;
     private Switch swStealthOled;
+    private Switch swCellGuard;
     private boolean updatingGpsSwitch = false;
     private boolean updatingStealthSwitch = false;
+    private boolean updatingCellSwitch = false;
     private TextView tvPhoneGpsStatus;
     private TextView tvPhoneGpsCoords;
     private TextView tvWardriveStats;
     private MaterialButton btnWardrive;
+
+    private TextView tvCellStatus;
+    private TextView tvCellDetails;
+    private TextView tvCellHardening;
 
     private TextView tvHwStats;
     private EditText etWifiSsid;
@@ -54,18 +62,78 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
     private FieldhubModels.DeviceStatus currentStatus = new FieldhubModels.DeviceStatus();
     private FieldhubModels.PhoneGpsState currentPhoneGps = new FieldhubModels.PhoneGpsState();
     private FieldhubModels.LoggingState currentLogging = new FieldhubModels.LoggingState();
+    private CellSentinelEngine.Snapshot currentCell = new CellSentinelEngine.Snapshot();
 
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
         Context ctx = requireContext();
         ble = FieldhubBleManager.get(ctx);
+        cellEngine = CellSentinelEngine.get(ctx);
 
         ScrollView scroll = new ScrollView(ctx);
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(12), dp(10), dp(12), dp(16));
         scroll.addView(root);
+
+        // Non-Root Android Cell Guard Card (works standalone in background, zero extra hardware)
+        LinearLayout cellCard = card(ctx);
+        cellCard.addView(sectionTitle(ctx, "Cell Guard · Non-Root IMSI-Catcher Monitor"));
+
+        swCellGuard = new Switch(ctx);
+        swCellGuard.setText("Run Cell Guard (Background Service + Notifications)");
+        swCellGuard.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        swCellGuard.setPadding(0, dp(2), 0, dp(4));
+        swCellGuard.setOnCheckedChangeListener((b, checked) -> {
+            if (updatingCellSwitch) return;
+            if (checked) {
+                if (getActivity() instanceof MainActivity) {
+                    ((MainActivity) getActivity()).requestPermissionsAndStartCellGuard();
+                } else {
+                    cellEngine.start();
+                }
+            } else {
+                cellEngine.stop();
+            }
+        });
+        cellCard.addView(swCellGuard);
+
+        tvCellStatus = bodyText(ctx, "IDLE · Passive TelephonyManager heuristic monitor");
+        tvCellStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        cellCard.addView(tvCellStatus);
+
+        tvCellDetails = bodyText(ctx, "Serving tower: --");
+        tvCellDetails.setTypeface(OledFonts.profont(ctx));
+        tvCellDetails.setTextSize(11.5f);
+        cellCard.addView(tvCellDetails);
+
+        tvCellHardening = bodyText(ctx, "");
+        tvCellHardening.setTextSize(11f);
+        tvCellHardening.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+        cellCard.addView(tvCellHardening);
+
+        LinearLayout cellBtns = new LinearLayout(ctx);
+        cellBtns.setOrientation(LinearLayout.HORIZONTAL);
+        MaterialButton btnOpenCell = actionBtn(ctx, "Open Cell Guard", R.color.fh_primary);
+        btnOpenCell.setOnClickListener(v -> CellSentinelDialog.show(
+                ctx, (getActivity() instanceof MainActivity) ? (MainActivity) getActivity() : null));
+        MaterialButton btnTrustCell = actionBtn(ctx, "Trust Tower", R.color.fh_surface_alt);
+        btnTrustCell.setOnClickListener(v -> {
+            if (currentCell.serving == null) {
+                Toast.makeText(ctx, "No serving cell yet", Toast.LENGTH_SHORT).show();
+            } else {
+                cellEngine.trustCurrentTower();
+                Toast.makeText(ctx, "Trusted " + currentCell.serving.towerKey(), Toast.LENGTH_SHORT).show();
+            }
+        });
+        MaterialButton btn2gSettings = actionBtn(ctx, "2G Settings", R.color.fh_amber);
+        btn2gSettings.setOnClickListener(v -> CellSentinelDialog.openMobileNetworkSettings(ctx));
+        cellBtns.addView(btnOpenCell);
+        cellBtns.addView(btnTrustCell);
+        cellBtns.addView(btn2gSettings);
+        cellCard.addView(cellBtns);
+        root.addView(cellCard);
 
         // Phone GPS & Wardrive card (primary)
         LinearLayout gpsCard = card(ctx);
@@ -190,12 +258,59 @@ public class TelemetryFragment extends Fragment implements FieldhubBleManager.Li
     public void onStart() {
         super.onStart();
         if (ble != null) ble.addListener(this);
+        if (cellEngine != null) cellEngine.addListener(this);
     }
 
     @Override
     public void onStop() {
         if (ble != null) ble.removeListener(this);
+        if (cellEngine != null) cellEngine.removeListener(this);
         super.onStop();
+    }
+
+    @Override
+    public void onCellGuardUpdated(CellSentinelEngine.Snapshot snap) {
+        currentCell = snap;
+        renderCellGuardCard();
+    }
+
+    private void renderCellGuardCard() {
+        if (tvCellStatus == null || getContext() == null) return;
+        Context ctx = getContext();
+
+        updatingCellSwitch = true;
+        swCellGuard.setChecked(currentCell.running);
+        updatingCellSwitch = false;
+
+        int lvlColor = R.color.fh_text_muted;
+        if ("CRITICAL".equals(currentCell.threatLevel)) lvlColor = R.color.fh_red;
+        else if ("ELEVATED".equals(currentCell.threatLevel)) lvlColor = R.color.fh_amber;
+        else if ("CLEAR".equals(currentCell.threatLevel)) lvlColor = R.color.fh_green;
+
+        String statusTxt = !currentCell.permMissing.isEmpty()
+                ? currentCell.permMissing
+                : String.format(Locale.US, "%s (%d/100) · %s",
+                        currentCell.threatLevel, currentCell.threatScore, currentCell.statusSummary);
+        tvCellStatus.setText(statusTxt);
+        tvCellStatus.setTextColor(ContextCompat.getColor(ctx, lvlColor));
+
+        if (currentCell.serving != null) {
+            CellSentinelEngine.CellSample c = currentCell.serving;
+            tvCellDetails.setText(String.format(Locale.US,
+                    "%s · %s (%s-%s)\nTAC:%d · CID:%d · PCI:%d · %d dBm · %d neighbor(s)",
+                    c.rat,
+                    currentCell.netCarrier.isEmpty() ? c.operatorName : currentCell.netCarrier,
+                    c.mcc, c.mnc, c.tacOrLac, c.cellId, c.pciOrPsc, c.dbm, currentCell.neighbors.size()));
+        } else {
+            tvCellDetails.setText(currentCell.running
+                    ? "Waiting for modem CellInfo update..."
+                    : "Standby · Zero extra hardware · Runs in background when enabled");
+        }
+
+        tvCellHardening.setText(String.format(Locale.US,
+                "Baseline: %d towers (%d trusted) · Anomalies: %d · %s",
+                currentCell.baselineCount, currentCell.trustedCount,
+                currentCell.recentAnomalies.size(), currentCell.allow2gStatus));
     }
 
     @Override
