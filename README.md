@@ -2,9 +2,9 @@
   <img src="assets/banner-fieldhub-marauder.jpg" alt="FIELDHUB Marauder FHM v0.4.0 Banner" width="100%" />
 </p>
 
-# FIELDHUB Marauder (`FHM v3.1.3`)
+# FIELDHUB Marauder (`FHM v3.1.4`)
 
-A **single-board, headless ESP32 Marauder field operations, RF diagnostics, global Flock/ALPR/LPRD proximity alarm, Non-Root Android Cell Guard (IMSI-catcher anomaly monitor), CANBus listener, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), protected by a **random 4-digit OLED Pairing PIN on every boot** and paired **continuously over BLE** (using **ESP32-S3 Concurrent NimBLE Peripheral + Observer** so Bluetooth scans stream live with **zero BLE disconnects** and **zero SoftAP switches**) to its **OLED turquoise-cyan Matrix `ProFont` Android companion app** featuring a **Flipper-Zero-style interactive Heltec V4.3 R2 board widget** with **full bidirectional OLED <-> Android synchronization**.
+A **single-board, headless ESP32 Marauder field operations, RF diagnostics, global Flock/ALPR/LPRD proximity alarm, Non-Root Android Cell Guard (Armed Zone + Drive-By + `LOCK TOWER` Watchdog), CANBus listener, and 915 MHz Reticulum LoRa platform** built for the **Heltec WiFi LoRa 32 V4.3 R2** (`ESP32-S3R2`), protected by a **random 4-digit OLED Pairing PIN on every boot** and paired **continuously over BLE** (using **ESP32-S3 Concurrent NimBLE Peripheral + Observer** so Bluetooth scans stream live with **zero BLE disconnects** and **zero SoftAP switches**) to its **OLED turquoise-cyan Matrix `ProFont` Android companion app** featuring a **Flipper-Zero-style interactive Heltec V4.3 R2 board widget** with **full bidirectional OLED <-> Android synchronization**.
 
 No second board, no inter-board UART wiring, and no external GPS module required. Power on the Heltec, open the app on your Android phone, enter the 4-digit PIN displayed on the Heltec OLED, and you are securely linked — or run **Cell Guard** standalone in the background directly on your Android phone with zero extra hardware.
 
@@ -16,15 +16,13 @@ No second board, no inter-board UART wiring, and no external GPS module required
 
 ---
 
-## What's New in `v3.1.3`
+## What's New in `v3.1.4`
 
-- **Non-Root Android Cell Guard — Calibrated Zero-Spam Edition (`CellSentinelEngine.java` + `CellSentinelDialog.java`)**:
-  - Passive, receive-only cellular tower & anomaly heuristic monitor baked straight into the Android companion APK using official Android 12–15 `TelephonyManager` APIs (`5G NR`, `5G NSA`, `4G LTE`, `3G WCDMA`, `2G GSM`) with **zero extra hardware and zero root**.
-  - **Smart US Multi-PLMN & MVNO Carrier-Group Awareness**: Matches against `simOperator`, `netOperator`, US carrier sibling-PLMN groups (AT&T/FirstNet, T-Mobile/Sprint, Verizon, Dish/Boost), and learned trusted PLMNs so MVNOs and multi-PLMN towers never spam false `MCC/MNC Mismatch` alerts — while still catching **Test/Lab MCCs (`001`/`901`/`999`)** (`+65`) and unexpected foreign-country MCCs (`+45`).
-  - **Zero RRC-Idle & 5G NSA False Alarms**: Eliminates false `TA=0` / 4G-5G idle zero-neighbor alerts, stabilizes multi-registered 5G NSA LTE↔NR band hopping, and uses actual serving-cell RAT for **2G GSM Downgrade (`+65`)** detection.
-  - **2-Minute Auto-Learn + 1-Tap `Trust Area` (Home/Work Safe Zone) + Deduplicated Alerts**: Auto-calibrates on fresh baselines (`Learn 2m`), lets you whitelist all visible towers/bands + carrier PLMN + a 500 m **Safe Zone** in one tap, and deduplicates `IMPORTANCE_HIGH` background heads-up notifications to **once per incident** (5-minute cooldown, with **Inspect**, **Mute SFX**, and **Stop Guard** actions, plus optional `fh ui_toast` relay to the Heltec OLED when BLE is linked).
-  - **Offline OpenCelliD & Map Atlas Integration**: Optional offline **OpenCelliD / BeaconDB CSV** import, Android **2G Settings** & **Battery Unrestricted** shortcuts, WiGLE-compatible `cell_sentinel_*.csv` logging (`Downloads/FIELDHUB`), and `Cell` / `CellAlert` pins on the **Map** tab (exportable to KML/GPX/CSV).
-  - *Scope note:* Because non-root Android restricts raw Layer-3 baseband ciphering/IMSI-request callbacks to `@SystemApi` OS internals, all Cell Guard alerts are heuristic and transparently display the exact triggered rules.
+- **Non-Root Android Cell Guard — Armed Learned Zones, Transient Drive-By Detection & `LOCK TOWER` Watchdog (`CellSentinelEngine.java` + `CellSentinelDialog.java`)**:
+  - **Armed Learned Zones (`Learn 15m` → `Arm Zone`)**: Passively records every legitimate serving Cell ID (`CID`) **and** neighbor `PCI/ARFCN` across all 4G/5G bands in your Home/Work area, then arms the zone so known local sectors stay quiet while any **brand-new unseen serving `CID` (`+55/+70`)** or **strong unseen neighbor `PCI > -82 dBm` (`+40/+65`)** immediately fires a heads-up alert with a 1-tap **`Approve Cell`** action.
+  - **Transient "Drive-By" Cell Escalation (`+75 CRITICAL`)**: Tracks unapproved cells appearing strongly (`> -82 dBm` or capturing your phone) while stationary and immediately escalates to **`TRANSIENT DRIVE-BY CELL`** if the cell vanishes within 5 minutes, pinning its GPS coordinates onto your **Map Atlas** as `CellAlert`.
+  - **`LOCK TOWER` Watchdog + 1-Tap `Airplane Cutoff`**: Pins your currently connected trusted tower (`CID`/`PCI`/`TAC`/`RAT`) with **`Strict Lock`** (or same-zone band allowance). The millisecond your modem switches off that pinned tower, Cell Guard fires **`LOCKED TOWER BREACH! (+80)`** with a **1-tap `Cutoff (Airplane Mode)`** button on the dialog, banner, and Android notification. *(Non-root note: standard Android does not allow third-party APKs to hardware-block baseband handovers without root, so `LOCK TOWER` operates as an instant handover-breach watchdog paired with 1-tap Airplane Mode cutoff.)*
+  - **Calibrated Zero-Spam Background Engine**: Includes US multi-PLMN/MVNO carrier-group matching (AT&T/FirstNet, T-Mobile/Sprint, Verizon, Dish/Boost), RRC-idle & 5G NSA stabilization, **5-minute per-incident notification deduplication**, offline **OpenCelliD / BeaconDB CSV** import, Android **2G Settings** & **Battery Unrestricted** shortcuts, WiGLE CSV logging (`Downloads/FIELDHUB`), `Cell`/`CellAlert` Map pins (KML/GPX/CSV), and optional `fh ui_toast` relay to the Heltec OLED when BLE is linked.
 
 ## What's Included from `v3.1.1`
 

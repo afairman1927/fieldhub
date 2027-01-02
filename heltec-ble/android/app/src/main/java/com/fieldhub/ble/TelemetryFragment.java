@@ -54,6 +54,8 @@ public class TelemetryFragment extends Fragment
     private TextView tvCellStatus;
     private TextView tvCellDetails;
     private TextView tvCellHardening;
+    private MaterialButton btnLockTower;
+    private MaterialButton btnArmZone;
 
     private TextView tvHwStats;
     private EditText etWifiSsid;
@@ -79,7 +81,7 @@ public class TelemetryFragment extends Fragment
 
         // Non-Root Android Cell Guard Card (works standalone in background, zero extra hardware)
         LinearLayout cellCard = card(ctx);
-        cellCard.addView(sectionTitle(ctx, "Cell Guard · Non-Root IMSI-Catcher Monitor"));
+        cellCard.addView(sectionTitle(ctx, "Cell Guard · Armed Zone & LOCK Watchdog"));
 
         swCellGuard = new Switch(ctx);
         swCellGuard.setText("Run Cell Guard (Background Service + Notifications)");
@@ -113,22 +115,49 @@ public class TelemetryFragment extends Fragment
         tvCellHardening.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
         cellCard.addView(tvCellHardening);
 
-        LinearLayout cellBtns = new LinearLayout(ctx);
-        cellBtns.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout cellBtns1 = new LinearLayout(ctx);
+        cellBtns1.setOrientation(LinearLayout.HORIZONTAL);
         MaterialButton btnOpenCell = actionBtn(ctx, "Open Cell Guard", R.color.fh_primary);
         btnOpenCell.setOnClickListener(v -> CellSentinelDialog.show(
                 ctx, (getActivity() instanceof MainActivity) ? (MainActivity) getActivity() : null));
-        MaterialButton btnTrustCell = actionBtn(ctx, "Trust Area", R.color.fh_surface_alt);
-        btnTrustCell.setOnClickListener(v -> {
-            String msg = cellEngine.trustCurrentArea();
-            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+        btnLockTower = actionBtn(ctx, "LOCK TOWER", R.color.fh_amber);
+        btnLockTower.setOnClickListener(v -> {
+            if (cellEngine.isTowerLockActive()) {
+                cellEngine.unlockTower();
+                Toast.makeText(ctx, "Tower Lock released", Toast.LENGTH_SHORT).show();
+            } else {
+                if (!cellEngine.isRunning() && getActivity() instanceof MainActivity) {
+                    ((MainActivity) getActivity()).requestPermissionsAndStartCellGuard();
+                }
+                Toast.makeText(ctx, cellEngine.lockCurrentTower(), Toast.LENGTH_LONG).show();
+            }
         });
-        MaterialButton btn2gSettings = actionBtn(ctx, "2G Settings", R.color.fh_amber);
+        cellBtns1.addView(btnOpenCell);
+        cellBtns1.addView(btnLockTower);
+        cellCard.addView(cellBtns1);
+
+        LinearLayout cellBtns2 = new LinearLayout(ctx);
+        cellBtns2.setOrientation(LinearLayout.HORIZONTAL);
+        btnArmZone = actionBtn(ctx, "Arm Zone", R.color.fh_green);
+        btnArmZone.setOnClickListener(v -> {
+            if (!cellEngine.isRunning() && getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).requestPermissionsAndStartCellGuard();
+            }
+            Toast.makeText(ctx, cellEngine.armCurrentZone(), Toast.LENGTH_LONG).show();
+        });
+        MaterialButton btnLearnZone = actionBtn(ctx, "Learn 15m", R.color.fh_surface_alt);
+        btnLearnZone.setOnClickListener(v -> {
+            if (!cellEngine.isRunning() && getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).requestPermissionsAndStartCellGuard();
+            }
+            Toast.makeText(ctx, cellEngine.startZoneLearning(15), Toast.LENGTH_LONG).show();
+        });
+        MaterialButton btn2gSettings = actionBtn(ctx, "2G / Cutoff", R.color.fh_surface_alt);
         btn2gSettings.setOnClickListener(v -> CellSentinelDialog.openMobileNetworkSettings(ctx));
-        cellBtns.addView(btnOpenCell);
-        cellBtns.addView(btnTrustCell);
-        cellBtns.addView(btn2gSettings);
-        cellCard.addView(cellBtns);
+        cellBtns2.addView(btnArmZone);
+        cellBtns2.addView(btnLearnZone);
+        cellBtns2.addView(btn2gSettings);
+        cellCard.addView(cellBtns2);
         root.addView(cellCard);
 
         // Phone GPS & Wardrive card (primary)
@@ -282,7 +311,7 @@ public class TelemetryFragment extends Fragment
         if ("CRITICAL".equals(currentCell.threatLevel)) lvlColor = R.color.fh_red;
         else if ("ELEVATED".equals(currentCell.threatLevel)) lvlColor = R.color.fh_amber;
         else if ("LEARNING".equals(currentCell.threatLevel)) lvlColor = R.color.fh_primary;
-        else if ("CLEAR".equals(currentCell.threatLevel)) lvlColor = R.color.fh_green;
+        else if ("ARMED".equals(currentCell.threatLevel) || "CLEAR".equals(currentCell.threatLevel)) lvlColor = R.color.fh_green;
 
         String statusTxt = !currentCell.permMissing.isEmpty()
                 ? currentCell.permMissing
@@ -291,13 +320,27 @@ public class TelemetryFragment extends Fragment
         tvCellStatus.setText(statusTxt);
         tvCellStatus.setTextColor(ContextCompat.getColor(ctx, lvlColor));
 
+        if (btnLockTower != null) {
+            btnLockTower.setText(currentCell.towerLockActive ? "UNLOCK TOWER" : "LOCK TOWER");
+            OledFonts.styleOledButton(btnLockTower, ctx,
+                    currentCell.towerLockActive
+                            ? (currentCell.towerLockBreached ? R.color.fh_red : R.color.fh_amber)
+                            : R.color.fh_primary);
+        }
+        if (btnArmZone != null) {
+            btnArmZone.setText(currentCell.zoneArmed ? "Re-Arm Zone" : "Arm Zone");
+        }
+
         if (currentCell.serving != null) {
             CellSentinelEngine.CellSample c = currentCell.serving;
+            String lockLine = currentCell.towerLockActive
+                    ? ("\nLOCKED: " + currentCell.lockedTowerSummary)
+                    : "";
             tvCellDetails.setText(String.format(Locale.US,
-                    "%s · %s (%s-%s)\nTAC:%d · CID:%d · PCI:%d · %d dBm · %d neighbor(s)",
+                    "%s · %s (%s-%s)\nTAC:%d · CID:%d · PCI:%d · %d dBm · %d neighbor(s)%s",
                     c.rat,
                     currentCell.netCarrier.isEmpty() ? c.operatorName : currentCell.netCarrier,
-                    c.mcc, c.mnc, c.tacOrLac, c.cellId, c.pciOrPsc, c.dbm, currentCell.neighbors.size()));
+                    c.mcc, c.mnc, c.tacOrLac, c.cellId, c.pciOrPsc, c.dbm, currentCell.neighbors.size(), lockLine));
         } else {
             tvCellDetails.setText(currentCell.running
                     ? "Waiting for modem CellInfo update..."
@@ -305,9 +348,11 @@ public class TelemetryFragment extends Fragment
         }
 
         tvCellHardening.setText(String.format(Locale.US,
-                "Baseline: %d (%d trusted) · Zones: %d · PLMNs: %d · %s",
-                currentCell.baselineCount, currentCell.trustedCount,
-                currentCell.safeZoneCount, currentCell.trustedPlmnCount, currentCell.allow2gStatus));
+                "Zone: %s (%dc/%dp) · Baseline: %d · %s",
+                currentCell.zoneArmed ? ("ARMED " + currentCell.safeZoneLabel)
+                        : (currentCell.learningActive ? ("LEARN " + currentCell.learningRemSec + "s") : "Disarmed"),
+                currentCell.zoneKnownCells, currentCell.zoneKnownPcis,
+                currentCell.baselineCount, currentCell.allow2gStatus));
     }
 
     @Override

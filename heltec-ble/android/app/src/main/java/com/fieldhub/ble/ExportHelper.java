@@ -231,7 +231,7 @@ public final class ExportHelper {
         File out = new File(outDir, clean + "_" + ts + ".gpx");
         try (OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(out), StandardCharsets.UTF_8)) {
             w.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-            w.write("<gpx version=\"1.1\" creator=\"FIELDHUB v3.1.3\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n");
+            w.write("<gpx version=\"1.1\" creator=\"FIELDHUB v3.1.4\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n");
             w.write("<metadata><name>FIELDHUB " + xmlEsc(clean) + "</name></metadata>\n");
             for (MapPoint p : points) {
                 String label = (p.ssid == null || p.ssid.isEmpty()) ? p.mac : p.ssid;
@@ -254,7 +254,7 @@ public final class ExportHelper {
         String clean = sanitizeBase(baseName);
         File out = new File(outDir, clean + "_merged_" + ts + ".csv");
         try (OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(out), StandardCharsets.UTF_8)) {
-            w.write("WigleWifi-1.4,appRelease=FIELDHUB-3.1.3,model=HeltecV4.3,release=3.1.3,device=FIELDHUB,display=OLED,board=ESP32S3,brand=FIELDHUB\n");
+            w.write("WigleWifi-1.4,appRelease=FIELDHUB-3.1.4,model=HeltecV4.3,release=3.1.4,device=FIELDHUB,display=OLED,board=ESP32S3,brand=FIELDHUB\n");
             w.write("MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\n");
             for (MapPoint p : points) {
                 int freq = (p.channel >= 1 && p.channel <= 13) ? (2407 + p.channel * 5)

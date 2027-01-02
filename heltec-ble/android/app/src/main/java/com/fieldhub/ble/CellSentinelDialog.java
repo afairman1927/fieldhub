@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.Typeface;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -26,12 +27,11 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Full OLED Turquoise-Cyan ProFont cockpit dialog for Non-Root Android Cell Guard:
- * - Live Threat Score gauge (CLEAR / ELEVATED / CRITICAL) + Heuristic disclaimer
- * - Live Serving Cell + Neighbor Cell telemetry tables
- * - Live 7-Rule Heuristic Breakdown
- * - OS Hardening shortcuts (Android Mobile Network / Allow 2G + Unrestricted Battery)
- * - Persistent Baseline, Trusted Tower Whitelist, Offline OpenCelliD CSV import, CSV Export & Map plot
+ * Full OLED Turquoise-Cyan ProFont cockpit dialog for Non-Root Android Cell Guard (v3.1.4):
+ * - LOCK TOWER Watchdog (pins current serving tower -> instant CRITICAL breach alarm + 1-tap Airplane Mode cutoff)
+ * - Armed Learned Zones (Learn 15m -> Arm Zone -> alerts on any brand-new serving CID or strong neighbor PCI)
+ * - Transient Drive-By Cell tracking + 1-tap Approve Cell
+ * - Live Serving Cell + Neighbor Cell telemetry, Rule Checklist, OS 2G/Battery shortcuts, OpenCelliD CSV & Map Plot
  */
 public final class CellSentinelDialog {
 
@@ -50,8 +50,7 @@ public final class CellSentinelDialog {
 
         // 1. Header Threat Banner & Score Bar
         LinearLayout headerCard = panel(ctx, d);
-        TextView tvTitle = monoText(ctx, "CELL GUARD · NON-ROOT HEURISTIC MONITOR", 13.5f, true, R.color.fh_oled_glow);
-        headerCard.addView(tvTitle);
+        headerCard.addView(monoText(ctx, "CELL GUARD v3.1.4 · ARMED ZONE & LOCK WATCHDOG", 13f, true, R.color.fh_oled_glow));
 
         TextView tvBadge = monoText(ctx, "IDLE · Score 0/100", 14.5f, true, R.color.fh_text_muted);
         tvBadge.setPadding(0, dp(d, 4), 0, dp(d, 2));
@@ -61,31 +60,75 @@ public final class CellSentinelDialog {
         pbScore.setMax(100);
         headerCard.addView(pbScore, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 10)));
 
-        TextView tvSummary = monoText(ctx, "Passive TelephonyManager heuristics (no root / no extra hardware). Flagged alerts are heuristic — trust known femtocells/repeaters.", 10.5f, false, R.color.fh_text_muted);
+        TextView tvSummary = monoText(ctx, "Passive non-root TelephonyManager monitor. Zero extra hardware.", 10.5f, false, R.color.fh_text_muted);
         tvSummary.setPadding(0, dp(d, 4), 0, dp(d, 6));
         headerCard.addView(tvSummary);
 
-        // Top controls row
+        // Primary controls strip
         HorizontalScrollView ctrlScroll = new HorizontalScrollView(ctx);
         ctrlScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout ctrlRow = new LinearLayout(ctx);
         ctrlRow.setOrientation(LinearLayout.HORIZONTAL);
 
         MaterialButton btnStartStop = smallBtn(ctx, d, "Start Guard", R.color.fh_green);
-        MaterialButton btnTrust = smallBtn(ctx, d, "Trust Area", R.color.fh_primary);
-        MaterialButton btnLearn = smallBtn(ctx, d, "Learn 2m", R.color.fh_primary_dark);
+        MaterialButton btnLock = smallBtn(ctx, d, "LOCK TOWER", R.color.fh_primary);
+        MaterialButton btnAirplane = smallBtn(ctx, d, "Airplane Cutoff", R.color.fh_red);
         MaterialButton btnMute = smallBtn(ctx, d, "Mute SFX", R.color.fh_surface_alt);
         MaterialButton btnMap = smallBtn(ctx, d, "Plot Map", R.color.fh_surface_alt);
         ctrlRow.addView(btnStartStop);
-        ctrlRow.addView(btnTrust);
-        ctrlRow.addView(btnLearn);
+        ctrlRow.addView(btnLock);
+        ctrlRow.addView(btnAirplane);
         ctrlRow.addView(btnMute);
         ctrlRow.addView(btnMap);
         ctrlScroll.addView(ctrlRow);
         headerCard.addView(ctrlScroll);
         root.addView(headerCard);
 
-        // 2. Serving Cell Card
+        // 2. LOCK TOWER Watchdog & Armed Learned Zone Card
+        LinearLayout guardModeCard = panel(ctx, d);
+        guardModeCard.addView(monoText(ctx, "TOWER LOCK & ARMED LEARNED ZONE", 12f, true, R.color.fh_oled_glow));
+
+        TextView tvLockStatus = monoText(ctx, "Tower Lock: OFF", 11.5f, true, R.color.fh_text_muted);
+        tvLockStatus.setPadding(0, dp(d, 4), 0, dp(d, 2));
+        guardModeCard.addView(tvLockStatus);
+
+        TextView tvLockHint = monoText(ctx,
+                "Non-Root Watchdog: Pins your trusted tower and alarms instantly if your modem switches away (+1-tap Airplane Mode cutoff). Hardware handover blocking requires root.",
+                10f, false, R.color.fh_text_muted);
+        tvLockHint.setPadding(0, 0, 0, dp(d, 4));
+        guardModeCard.addView(tvLockHint);
+
+        final boolean[] suppressSwitch = {false};
+        Switch swStrictLock = new Switch(ctx);
+        swStrictLock.setText("Strict Tower Lock (alert on any CID change; OFF allows Armed Zone bands)");
+        swStrictLock.setTextSize(11f);
+        swStrictLock.setTypeface(OledFonts.profont(ctx));
+        swStrictLock.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text));
+        swStrictLock.setOnCheckedChangeListener((b, ch) -> {
+            if (!suppressSwitch[0]) engine.setStrictTowerLock(ch);
+        });
+        guardModeCard.addView(swStrictLock);
+
+        TextView tvZoneStatus = monoText(ctx, "Zone: Not armed yet — tap Learn 15m at home, then Arm Zone", 11f, false, R.color.fh_text);
+        tvZoneStatus.setPadding(0, dp(d, 6), 0, dp(d, 6));
+        guardModeCard.addView(tvZoneStatus);
+
+        HorizontalScrollView zoneScroll = new HorizontalScrollView(ctx);
+        zoneScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout zoneBtns = new LinearLayout(ctx);
+        zoneBtns.setOrientation(LinearLayout.HORIZONTAL);
+        MaterialButton btnLearn15 = smallBtn(ctx, d, "Learn 15m", R.color.fh_primary_dark);
+        MaterialButton btnArmZone = smallBtn(ctx, d, "Arm Zone", R.color.fh_green);
+        MaterialButton btnApprove = smallBtn(ctx, d, "Approve Cell", R.color.fh_amber);
+        btnApprove.setVisibility(View.GONE);
+        zoneBtns.addView(btnLearn15);
+        zoneBtns.addView(btnArmZone);
+        zoneBtns.addView(btnApprove);
+        zoneScroll.addView(zoneBtns);
+        guardModeCard.addView(zoneScroll);
+        root.addView(guardModeCard);
+
+        // 3. Serving Cell Card
         LinearLayout servingCard = panel(ctx, d);
         servingCard.addView(monoText(ctx, "SERVING CELL TELEMETRY", 12f, true, R.color.fh_oled_glow));
         TextView tvServing = monoText(ctx, "Waiting for cellular telemetry...", 11.5f, false, R.color.fh_text);
@@ -93,16 +136,16 @@ public final class CellSentinelDialog {
         servingCard.addView(tvServing);
         root.addView(servingCard);
 
-        // 3. Heuristic Rules Checklist Card
+        // 4. Heuristic Rules Checklist Card
         LinearLayout rulesCard = panel(ctx, d);
-        rulesCard.addView(monoText(ctx, "HEURISTIC RULE CHECKLIST", 12f, true, R.color.fh_oled_glow));
+        rulesCard.addView(monoText(ctx, "LIVE RULE & PERIMETER CHECKLIST", 12f, true, R.color.fh_oled_glow));
         LinearLayout rulesBox = new LinearLayout(ctx);
         rulesBox.setOrientation(LinearLayout.VERTICAL);
         rulesBox.setPadding(0, dp(d, 4), 0, 0);
         rulesCard.addView(rulesBox);
         root.addView(rulesCard);
 
-        // 4. Neighbor Cells Card
+        // 5. Neighbor Cells Card
         LinearLayout nbCard = panel(ctx, d);
         TextView tvNbTitle = monoText(ctx, "NEIGHBOR CELLS (0)", 12f, true, R.color.fh_oled_glow);
         nbCard.addView(tvNbTitle);
@@ -111,14 +154,13 @@ public final class CellSentinelDialog {
         nbCard.addView(tvNeighbors);
         root.addView(nbCard);
 
-        // 5. Background Service, OS Hardening & Options Card
+        // 6. Background Service & OS Hardening Card
         LinearLayout optsCard = panel(ctx, d);
         optsCard.addView(monoText(ctx, "BACKGROUND & OS HARDENING", 12f, true, R.color.fh_oled_glow));
         TextView tvOsStatus = monoText(ctx, "", 11f, false, R.color.fh_text);
         tvOsStatus.setPadding(0, dp(d, 4), 0, dp(d, 6));
         optsCard.addView(tvOsStatus);
 
-        final boolean[] suppressSwitch = {false};
         Switch swAutoWd = new Switch(ctx);
         swAutoWd.setText("Auto-start Cell Guard with Phone Wardrive");
         swAutoWd.setTextSize(11.5f);
@@ -149,7 +191,7 @@ public final class CellSentinelDialog {
         optsCard.addView(osBtns);
         root.addView(optsCard);
 
-        // 6. Baseline, OpenCelliD & Export Card
+        // 7. Baseline, OpenCelliD & Export Card
         LinearLayout dbCard = panel(ctx, d);
         dbCard.addView(monoText(ctx, "TOWER BASELINE & LOGS", 12f, true, R.color.fh_oled_glow));
         TextView tvDbStats = monoText(ctx, "", 11f, false, R.color.fh_text_muted);
@@ -170,7 +212,7 @@ public final class CellSentinelDialog {
         dbCard.addView(dbScroll);
         root.addView(dbCard);
 
-        // 7. Anomaly History Card
+        // 8. Anomaly History Card
         LinearLayout histCard = panel(ctx, d);
         TextView tvHistTitle = monoText(ctx, "RECENT ANOMALY LOG (0)", 12f, true, R.color.fh_oled_glow);
         histCard.addView(tvHistTitle);
@@ -184,7 +226,7 @@ public final class CellSentinelDialog {
                 .setNegativeButton("Close", null)
                 .create();
 
-        // Button actions
+        // Actions
         btnStartStop.setOnClickListener(v -> {
             if (engine.isRunning()) {
                 engine.stop();
@@ -195,6 +237,22 @@ public final class CellSentinelDialog {
             }
         });
 
+        btnLock.setOnClickListener(v -> {
+            if (engine.isTowerLockActive()) {
+                engine.unlockTower();
+                Toast.makeText(ctx, "Tower Lock released", Toast.LENGTH_SHORT).show();
+            } else {
+                if (!engine.isRunning()) {
+                    if (hostActivity != null) hostActivity.requestPermissionsAndStartCellGuard();
+                    else engine.start();
+                }
+                String msg = engine.lockCurrentTower();
+                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+            }
+        });
+
+        btnAirplane.setOnClickListener(v -> openAirplaneModeSettings(ctx));
+
         btnMute.setOnClickListener(v -> {
             boolean next = !engine.isMuted();
             engine.setMuted(next);
@@ -202,18 +260,27 @@ public final class CellSentinelDialog {
                     Toast.LENGTH_SHORT).show();
         });
 
-        btnTrust.setOnClickListener(v -> {
-            String msg = engine.trustCurrentArea();
-            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
-        });
-
-        btnLearn.setOnClickListener(v -> {
+        btnLearn15.setOnClickListener(v -> {
             if (!engine.isRunning()) {
                 if (hostActivity != null) hostActivity.requestPermissionsAndStartCellGuard();
                 else engine.start();
             }
-            engine.startAreaLearningWindow();
-            Toast.makeText(ctx, "Learning nearby towers, bands & carrier PLMNs for 2 minutes", Toast.LENGTH_LONG).show();
+            String msg = engine.startZoneLearning(15);
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+        });
+
+        btnArmZone.setOnClickListener(v -> {
+            if (!engine.isRunning()) {
+                if (hostActivity != null) hostActivity.requestPermissionsAndStartCellGuard();
+                else engine.start();
+            }
+            String msg = engine.armCurrentZone();
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
+        });
+
+        btnApprove.setOnClickListener(v -> {
+            String msg = engine.approveFlaggedCells();
+            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show();
         });
 
         btnMap.setOnClickListener(v -> {
@@ -247,10 +314,10 @@ public final class CellSentinelDialog {
 
         btnClearDb.setOnClickListener(v -> new AlertDialog.Builder(ctx)
                 .setTitle("Reset Cell Guard Baseline?")
-                .setMessage("Clears learned towers, trusted Safe Zones, carrier PLMNs, and anomaly log history. OpenCelliD index stays intact.")
+                .setMessage("Clears learned towers, Armed Zones, Tower Lock, trusted PLMNs, and anomaly history. OpenCelliD index stays intact.")
                 .setPositiveButton("Reset", (dg, w) -> {
                     engine.clearBaseline();
-                    Toast.makeText(ctx, "Baseline, Safe Zones & anomaly log cleared", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, "Baseline, Zones & Tower Lock cleared", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show());
@@ -264,12 +331,12 @@ public final class CellSentinelDialog {
             if ("CRITICAL".equals(snap.threatLevel)) lvlCol = R.color.fh_red;
             else if ("ELEVATED".equals(snap.threatLevel)) lvlCol = R.color.fh_amber;
             else if ("LEARNING".equals(snap.threatLevel)) lvlCol = R.color.fh_primary;
-            else if ("CLEAR".equals(snap.threatLevel)) lvlCol = R.color.fh_green;
+            else if ("ARMED".equals(snap.threatLevel) || "CLEAR".equals(snap.threatLevel)) lvlCol = R.color.fh_green;
 
-            String extraTag = snap.learningActive
-                    ? (" [LEARN " + snap.learningRemSec + "s]")
-                    : (snap.inSafeZone ? (" [" + snap.safeZoneLabel + "]")
-                    : (snap.servingTrusted ? " [TRUSTED]" : ""));
+            String extraTag = snap.towerLockActive
+                    ? (snap.towerLockBreached ? " [LOCK BREACH!]" : " [TOWER LOCKED]")
+                    : (snap.learningActive ? (" [LEARN " + snap.learningRemSec + "s]")
+                    : (snap.zoneArmed ? (" [ARMED " + snap.safeZoneLabel + "]") : ""));
             tvBadge.setText(String.format(Locale.US, "%s · Score %d/100%s",
                     snap.threatLevel, snap.threatScore, extraTag));
             tvBadge.setTextColor(ContextCompat.getColor(ctx, lvlCol));
@@ -278,9 +345,50 @@ public final class CellSentinelDialog {
 
             btnStartStop.setText(snap.running ? "Stop Guard" : "Start Guard");
             OledFonts.styleOledButton(btnStartStop, ctx, snap.running ? R.color.fh_red : R.color.fh_green);
+
+            btnLock.setText(snap.towerLockActive ? "UNLOCK TOWER" : "LOCK TOWER");
+            OledFonts.styleOledButton(btnLock, ctx,
+                    snap.towerLockActive ? (snap.towerLockBreached ? R.color.fh_red : R.color.fh_amber) : R.color.fh_primary);
+
             btnMute.setText(snap.muted ? "Unmute SFX" : "Mute SFX");
             OledFonts.styleOledButton(btnMute, ctx, snap.muted ? R.color.fh_amber : R.color.fh_surface_alt);
 
+            // Lock & Zone status card
+            if (snap.towerLockActive) {
+                tvLockStatus.setText(snap.towerLockBreached
+                        ? ("!! BREACH !! Pinned: " + snap.lockedTowerSummary)
+                        : ("LOCKED TO: " + snap.lockedTowerSummary));
+                tvLockStatus.setTextColor(ContextCompat.getColor(ctx,
+                        snap.towerLockBreached ? R.color.fh_red : R.color.fh_oled_glow));
+            } else {
+                tvLockStatus.setText("Tower Lock: OFF (tap LOCK TOWER to pin current serving cell)");
+                tvLockStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+            }
+
+            if (snap.learningActive) {
+                tvZoneStatus.setText(String.format(Locale.US,
+                        "LEARNING %s (%ds left) · %d CIDs / %d PCIs mapped so far (auto-arms when done)",
+                        snap.safeZoneLabel.isEmpty() ? "Area" : snap.safeZoneLabel,
+                        snap.learningRemSec, snap.zoneKnownCells, snap.zoneKnownPcis));
+                tvZoneStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_primary));
+            } else if (snap.zoneArmed) {
+                tvZoneStatus.setText(String.format(Locale.US,
+                        "ARMED: %s · %d CIDs & %d PCIs locked — alerting on any brand-new or drive-by cell",
+                        snap.safeZoneLabel, snap.zoneKnownCells, snap.zoneKnownPcis));
+                tvZoneStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_green));
+            } else {
+                tvZoneStatus.setText("Zone: Disarmed — tap Learn 15m to map home bands, then tap Arm Zone");
+                tvZoneStatus.setTextColor(ContextCompat.getColor(ctx, R.color.fh_text_muted));
+            }
+
+            if (snap.hasPendingUnapprovedCell) {
+                btnApprove.setVisibility(View.VISIBLE);
+                btnApprove.setText("Approve " + (snap.pendingUnapprovedLabel.length() > 16 ? "New Cell" : snap.pendingUnapprovedLabel));
+            } else {
+                btnApprove.setVisibility(View.GONE);
+            }
+
+            // Serving cell telemetry
             if (snap.serving == null) {
                 tvServing.setText(snap.running
                         ? "Waiting for modem CellInfo report..."
@@ -313,10 +421,10 @@ public final class CellSentinelDialog {
             // Rules list
             rulesBox.removeAllViews();
             if (snap.rules.isEmpty()) {
-                rulesBox.addView(monoText(ctx, "Start Cell Guard to evaluate all 7 heuristic rules.", 11f, false, R.color.fh_text_muted));
+                rulesBox.addView(monoText(ctx, "Start Cell Guard to evaluate perimeter & anomaly rules.", 11f, false, R.color.fh_text_muted));
             } else {
                 for (CellSentinelEngine.RuleHit r : snap.rules) {
-                    int rc = r.triggered ? (r.points >= 50 ? R.color.fh_red : R.color.fh_amber) : R.color.fh_green;
+                    int rc = r.triggered ? (r.points >= 55 ? R.color.fh_red : R.color.fh_amber) : R.color.fh_green;
                     String prefix = r.triggered ? ("[+" + r.points + "] ") : "[OK]  ";
                     TextView row = monoText(ctx, prefix + r.label + "\n      " + r.detail, 10.5f, r.triggered, rc);
                     row.setPadding(0, dp(d, 2), 0, dp(d, 2));
@@ -324,7 +432,7 @@ public final class CellSentinelDialog {
                 }
             }
 
-            // Neighbors list
+            // Neighbors
             tvNbTitle.setText("NEIGHBOR CELLS (" + snap.neighbors.size() + ")");
             if (snap.neighbors.isEmpty()) {
                 tvNeighbors.setText(snap.running ? "0 neighbor cells currently reported by modem" : "Stopped");
@@ -347,13 +455,14 @@ public final class CellSentinelDialog {
                     + "Background Battery: "
                     + (snap.batteryUnrestricted ? "Unrestricted (OK for screen-off polling)" : "Optimized (tap 'Battery Unrestricted' for best screen-off reliability)"));
             suppressSwitch[0] = true;
+            swStrictLock.setChecked(snap.strictTowerLock);
             swAutoWd.setChecked(snap.autoStartWithWardrive);
             swOledRelay.setChecked(snap.relayToOled);
             suppressSwitch[0] = false;
 
             // DB stats
             tvDbStats.setText(String.format(Locale.US,
-                    "Baseline: %d towers (%d trusted) · Safe Zones: %d · PLMNs: %d · OpenCelliD: %d\nSession CSV: %s (%d rows logged)",
+                    "Baseline: %d towers (%d trusted) · Zones: %d · PLMNs: %d · OpenCelliD: %d\nSession CSV: %s (%d rows logged)",
                     snap.baselineCount, snap.trustedCount, snap.safeZoneCount, snap.trustedPlmnCount,
                     snap.openCellIdCount,
                     snap.activeCsvName.isEmpty() ? "idle" : snap.activeCsvName, snap.loggedRows));
@@ -381,6 +490,18 @@ public final class CellSentinelDialog {
         dialog.setOnShowListener(dg -> engine.addListener(uiListener));
         dialog.setOnDismissListener(dg -> engine.removeListener(uiListener));
         dialog.show();
+    }
+
+    public static void openAirplaneModeSettings(Context ctx) {
+        try {
+            ctx.startActivity(new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS));
+        } catch (Exception e) {
+            try {
+                ctx.startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));
+            } catch (Exception ex) {
+                Toast.makeText(ctx, "Pull down Quick Settings and toggle Airplane Mode ON", Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     public static void openMobileNetworkSettings(Context ctx) {

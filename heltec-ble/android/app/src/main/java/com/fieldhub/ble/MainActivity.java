@@ -161,12 +161,14 @@ public class MainActivity extends AppCompatActivity
         tvCellAlertDetail = findViewById(R.id.tv_cell_alert_detail);
         btnCellInspect = findViewById(R.id.btn_cell_inspect);
         btnCellTrust = findViewById(R.id.btn_cell_trust);
+        MaterialButton btnCellAirplane = findViewById(R.id.btn_cell_airplane);
         btnCellMute = findViewById(R.id.btn_cell_mute);
         btnCellInspect.setOnClickListener(v -> openCellSentinelDialog());
         btnCellTrust.setOnClickListener(v -> {
-            String msg = cellEngine.trustCurrentArea();
+            String msg = cellEngine.approveFlaggedCells();
             Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
         });
+        btnCellAirplane.setOnClickListener(v -> CellSentinelDialog.openAirplaneModeSettings(this));
         btnCellMute.setOnClickListener(v -> {
             boolean next = !cellEngine.isMuted();
             cellEngine.setMuted(next);

@@ -12,17 +12,19 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.provider.Settings;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
 /**
- * Unified FIELDHUB background foreground service:
+ * Unified FIELDHUB background foreground service (v3.1.4):
  * - Keeps Phone GPS Wardriving and/or Non-Root Cell Guard running reliably when the app is
  *   backgrounded or the screen turns off.
- * - Publishes a silent ongoing status notification plus a dedicated IMPORTANCE_HIGH heads-up
- *   notification channel for CRITICAL cellular anomaly alerts with quick Mute / Stop actions.
+ * - Publishes a silent ongoing status notification plus an IMPORTANCE_HIGH heads-up alert channel
+ *   for Armed Zone new cells, Transient Drive-By detections, and LOCK TOWER breaches with quick
+ *   Approve Cell, Airplane Mode cutoff, and Mute SFX actions.
  */
 public class WardriveForegroundService extends Service {
 
@@ -36,6 +38,7 @@ public class WardriveForegroundService extends Service {
     private static final String ACTION_UPDATE = "com.fieldhub.ble.ACTION_FG_UPDATE";
     private static final String ACTION_STOP_CELL_GUARD = "com.fieldhub.ble.ACTION_STOP_CELL_GUARD";
     private static final String ACTION_MUTE_CELL_ALERT = "com.fieldhub.ble.ACTION_MUTE_CELL_ALERT";
+    private static final String ACTION_APPROVE_CELL = "com.fieldhub.ble.ACTION_APPROVE_CELL";
 
     private static volatile boolean wardriveActive = false;
     private static volatile String wardriveStatus = "";
@@ -98,30 +101,36 @@ public class WardriveForegroundService extends Service {
         PendingIntent openPi = PendingIntent.getActivity(
                 app, 4310, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
+        Intent approveIntent = new Intent(app, WardriveForegroundService.class);
+        approveIntent.setAction(ACTION_APPROVE_CELL);
+        PendingIntent approvePi = PendingIntent.getService(
+                app, 4314, approveIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+        Intent airplaneIntent = new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS);
+        airplaneIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent airplanePi = PendingIntent.getActivity(
+                app, 4315, airplaneIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
         Intent muteIntent = new Intent(app, WardriveForegroundService.class);
         muteIntent.setAction(ACTION_MUTE_CELL_ALERT);
         PendingIntent mutePi = PendingIntent.getService(
                 app, 4311, muteIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-
-        Intent stopIntent = new Intent(app, WardriveForegroundService.class);
-        stopIntent.setAction(ACTION_STOP_CELL_GUARD);
-        PendingIntent stopPi = PendingIntent.getService(
-                app, 4312, stopIntent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(app, CHANNEL_CELL_ALERT_ID)
                 .setSmallIcon(R.drawable.ic_tab_telemetry)
                 .setContentTitle(title != null && !title.isEmpty() ? title : "FIELDHUB Cell Guard Anomaly")
                 .setContentText(detail != null ? detail : "Suspicious cellular network anomaly detected")
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(
-                        (detail != null ? detail : "") + "\nTap to inspect telemetry or Trust Area / Home Zone."))
+                        (detail != null ? detail : "") + "\nTap to inspect, Approve Cell if legit, or Cutoff via Airplane Mode."))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setSilent(muted)
                 .setAutoCancel(true)
                 .setContentIntent(openPi)
-                .addAction(0, muted ? "Muted" : "Mute SFX", mutePi)
-                .addAction(0, "Stop Guard", stopPi);
+                .addAction(0, "Approve Cell", approvePi)
+                .addAction(0, "Airplane Mode", airplanePi)
+                .addAction(0, muted ? "Muted" : "Mute SFX", mutePi);
 
         try {
             nm.notify(NOTIF_CELL_ALERT_ID, b.build());
@@ -144,6 +153,9 @@ public class WardriveForegroundService extends Service {
         String action = intent != null ? intent.getAction() : ACTION_UPDATE;
         if (ACTION_MUTE_CELL_ALERT.equals(action)) {
             CellSentinelEngine.get(this).setMuted(true);
+            cancelCellAlert(this);
+        } else if (ACTION_APPROVE_CELL.equals(action)) {
+            CellSentinelEngine.get(this).approveFlaggedCells();
             cancelCellAlert(this);
         } else if (ACTION_STOP_CELL_GUARD.equals(action)) {
             CellSentinelEngine.get(this).stop();
@@ -179,7 +191,7 @@ public class WardriveForegroundService extends Service {
                     CHANNEL_CELL_ALERT_ID,
                     "FIELDHUB Cell Guard Alerts",
                     NotificationManager.IMPORTANCE_HIGH);
-            alertCh.setDescription("High-priority heads-up alerts for suspicious cellular downgrades & tower anomalies");
+            alertCh.setDescription("High-priority heads-up alerts for Armed Zone new cells, Drive-By simulators, and LOCK TOWER breaches");
             alertCh.enableVibration(true);
             alertCh.setVibrationPattern(new long[]{0, 180, 90, 180, 90, 260});
             alertCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
